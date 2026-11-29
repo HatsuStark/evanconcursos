@@ -54,6 +54,27 @@ export const QUESTION_PAUSE: Record<string, [number, number]> = {
 
 // Distribuição de referência do tempo (fração): recentes, anteriores a reforçar, erros persistentes.
 export const MIX = { recentes: 0.6, anteriores: 0.25, erros: 0.15 } as const;
+export type Mix = Record<keyof typeof MIX, number>;
+
+// Modos: revisão semanal comum; revisão semanal na reta final (sem teoria nova: nada de "recentes", mais erros e
+// pegadinhas); véspera (curta e calma, sem conteúdo novo); pílulas do bloco de revisão final (~3 min por tema).
+export type AudioMode = 'weekly' | 'final' | 'eve' | 'pills';
+export const MODE_MIX: Record<Exclude<AudioMode, 'pills'>, Mix> = {
+  weekly: MIX,
+  final: { recentes: 0, anteriores: 0.65, erros: 0.35 },
+  eve: { recentes: 0, anteriores: 0.85, erros: 0.15 },
+};
+// Versão do roteiro por modo (entra na chave do cache).
+export const MODE_PROMPT_VERSION: Record<AudioMode, string> = {
+  weekly: AUDIO_PROMPT_VERSION, final: 'audio-final-v1', eve: 'audio-eve-v1', pills: 'audio-pills-v1',
+};
+// Véspera: duração fixa. Pílulas: 3 a 5 de ~3 min; tema que virou pílula há menos de PILL_REPEAT_DAYS só volta se não
+// houver outro (quem quiser ouvir de novo usa a playlist, sem gerar).
+export const EVE_DURATION = 10;
+// Minutos mínimos por tema na seleção (a semanal usa 2,5): mais temas, cada um mais curto.
+export const MODE_MIN_THEME = { final: 2, eve: 1.2 } as const;
+export const PILL_MINUTES = 3, PILL_COUNTS = [3, 4, 5] as const, DEFAULT_PILLS = 4, PILL_REPEAT_DAYS = 14;
+export const pillsDuration = (n: number) => n * PILL_MINUTES;
 // Acerto só conta como dificuldade com pelo menos isto de questões no assunto (mesmo corte do "ponto fraco").
 export const MIN_ATTEMPTS_FOR_DIFFICULTY = 5;
 // Janela de "recente" e de busca de erros (dias).

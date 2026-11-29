@@ -18,6 +18,7 @@ import { SessionMaterials } from '../components/SessionMaterials.tsx';
 import { SimuladoStarter } from '../components/SimuladoStarter.tsx';
 import { Shell } from '../components/Shell.tsx';
 import { TheoryReviewCard } from '../components/TheoryReviewCard.tsx';
+import { AudioReview } from '../components/AudioReview.tsx';
 import { TutorPanel } from '../components/TutorPanel.tsx';
 import { VideosPanel } from '../components/VideosPanel.tsx';
 import { WeeklySession } from '../components/WeeklySession.tsx';
@@ -300,6 +301,7 @@ function StudyView({ d }: { d: StudyData }) {
       {d.task.kind === 'simulado' ? <SimuladoStarter planId={d.task.plan_id} taskId={d.task.id} />
         : d.task.kind === 'weekly_review' ? <WeeklySession task={d.task} subjects={plan?.subjects ?? []} /> : (
         <>
+          {(d.task.kind === 'final_review' || d.task.kind === 'eve') && <div className="no-print"><AudioReview taskId={d.task.id} /></div>}
           <TheoryReviewCard taskId={d.task.id} sessionId={d.task.session_id} />
           {!focus && <div ref={floating.ref} className={'tabs-float no-print' + (floating.hidden ? ' hide' : '')} onPointerDown={floating.reveal}>{tabBar}</div>}
           {videosOpened && (

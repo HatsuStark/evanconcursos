@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { INTRO_MS, OUTRO_MS } from './config.ts';
-import { bucketOf, isDifficult, selectReview, type ThemeInput } from './priority.ts';
+import { INTRO_MS, MODE_MIN_THEME, MODE_MIX, OUTRO_MS, PILL_MINUTES } from './config.ts';
+import { bucketOf, isDifficult, selectPills, selectReview, type ThemeInput } from './priority.ts';
+import { pillsPlan, pillsScriptPrompt, planPrompt } from './prompts.ts';
 import { applyReview, buildBlocks, buildTimeline, checkScript, cleanNarration, cleanQuiz, clampPause, type ReviewScript, type Segment } from './script.ts';
 import { romanToInt, speakable } from './speak.ts';
 
@@ -62,6 +63,76 @@ const seg = (over: Partial<Segment>): Segment => ({
 });
 const script = (segs: Segment[], dur = 60): ReviewScript => ({ versao: '1', titulo: 'T', idioma: 'pt-BR', duracao_alvo_segundos: dur, objetivos: [], capitulos: [{ id: 'C1', titulo: 'Atos', etapa: 'revisao', segmentos: segs }] });
 const qa = (q: string, a: string, f: Partial<Segment> = {}) => [seg({ tipo: 'pergunta', formato: 'conceitual', texto: q, pausa_apos_ms: 8000, ...f }), seg({ tipo: 'resposta', texto: a })];
+
+describe('reta final', () => {
+  it('sem balde de recentes: tema recente vira reforço e o tempo vai para reforço e erros', () => {
+    const s = selectReview([
+      theme({ id: 'a' }),
+      theme({ id: 'b', title: 'Licitação', stage: 2, studiedOn: '2026-10-20' }),
+      theme({ id: 'c', title: 'Improbidade', stage: 3, studiedOn: '2026-09-01', attempts: 7, wrong: 4 }),
+    ], [], 20, today, MODE_MIX.final);
+    expect(bucketOf(theme(), today, MODE_MIX.final)).toBe('anteriores');
+    expect(s.minutes.recentes).toBe(0);
+    expect(s.themes.map((t) => t.bucket).sort()).toEqual(['anteriores', 'anteriores', 'erros']);
+    expect(s.minutes.erros).toBeGreaterThan(5);
+  });
+  it('reforço na reta final: tema há mais tempo sem ver vem antes', () => {
+    const s = selectReview([
+      theme({ id: 'novo', title: 'A', stage: 2, dueOn: null, studiedOn: '2026-11-20' }),
+      theme({ id: 'velho', title: 'B', stage: 2, dueOn: null, studiedOn: '2026-09-01' }),
+    ], [], 10, today, MODE_MIX.eve);
+    expect(s.themes[0]!.id).toBe('velho');
+  });
+  it('véspera de 10 min cobre vários temas, não só 2', () => {
+    const many = Array.from({ length: 10 }, (_, i) => theme({ id: `t${i}`, title: `T${i}`, stage: 2, studiedOn: '2026-10-01' }));
+    expect(selectReview(many, [], 10, today, MODE_MIX.eve).themes.length).toBe(2);
+    expect(selectReview(many, [], 10, today, MODE_MIX.eve, MODE_MIN_THEME.eve).themes.length).toBeGreaterThanOrEqual(5);
+  });
+});
+
+describe('pílulas', () => {
+  const themes = [
+    theme({ id: 'fraco', title: 'Licitação', attempts: 10, wrong: 6, incidence: 3, studiedOn: '2026-10-01' }),
+    theme({ id: 'bom', title: 'Poderes', attempts: 10, wrong: 1, incidence: 2 }),
+    theme({ id: 'medio', title: 'Atos', attempts: 2, wrong: 1, incidence: 2 }),
+    theme({ id: 'outro', title: 'Improbidade', attempts: 6, wrong: 3, incidence: 2, studiedOn: '2026-10-15' }),
+  ];
+  it('uma pílula por tema, ~3 min, do mais fraco e cobrado para o mais seguro', () => {
+    const s = selectPills(themes, [], 3, today, new Map());
+    expect(s.themes.map((t) => t.id)).toEqual(['fraco', 'outro', 'medio']);
+    expect(s.themes.every((t) => t.minutes === PILL_MINUTES)).toBe(true);
+  });
+  it('tema que virou pílula há pouco fica para depois, a menos que falte tema', () => {
+    const s = selectPills(themes, [], 3, today, new Map([['fraco', 2]]));
+    expect(s.themes.map((t) => t.id)).not.toContain('fraco');
+    const all = selectPills(themes, [], 4, today, new Map([['fraco', 2]]));
+    expect(all.themes.find((t) => t.id === 'fraco')!.reasons).toContain('já virou pílula há 2 dias');
+  });
+  it('erros: só dos temas escolhidos, até 2 por tema', () => {
+    const errs = ['q1', 'q2', 'q3'].map((qid, i) => ({ qid, themeId: 'fraco', times: 3 - i, lastAt: today }));
+    const s = selectPills(themes, [...errs, { qid: 'x', themeId: 'bom', times: 9, lastAt: today }, { qid: 'y', themeId: null, times: 9, lastAt: today }], 2, today, new Map());
+    expect(s.errors.map((e) => e.qid)).toEqual(['q1', 'q2']);
+  });
+  it('plano sem IA: um capítulo por tema com os materiais dele; prompt com os movimentos', () => {
+    const selection = selectPills(themes, [], 2, today, new Map());
+    const themeIds = new Map(selection.themes.map((t, i) => [t.id, `T${i + 1}`]));
+    const ctx = { banca: 'Cebraspe', cargo: '', duration: 6, selection, themeIds, mode: 'pills' as const, subject: 'Direito Administrativo',
+      materials: [{ id: 'M1', themeId: 'T1', kind: 'revisao' as const, title: 'x', text: 'y' }, { id: 'M2', themeId: 'T2', kind: 'revisao' as const, title: 'x', text: 'y' }] };
+    const plan = pillsPlan(ctx);
+    expect(plan.capitulos.map((c) => [c.temas, c.referencias, c.minutos])).toEqual([[['T1'], ['M1'], 3], [['T2'], ['M2'], 3]]);
+    expect(plan.titulo).toContain('Direito Administrativo');
+    const p = pillsScriptPrompt(ctx, plan, ['C2'], ctx.materials);
+    for (const m of ['Cai assim', 'Quem é quem', 'Relâmpago', 'Pegadinha', 'Pra guardar']) expect(p).toContain(m);
+    expect(p).toContain('exceto na C2');
+    expect(p).not.toContain('Só na C1');
+  });
+  it('plano da véspera e da reta final pedem etapas próprias', () => {
+    const base = { banca: '', cargo: '', duration: 10, selection: selectReview([theme()], [], 10, today), themeIds: new Map([['r1', 'T1']]), materials: [] };
+    expect(planPrompt({ ...base, mode: 'eve' })).toContain('VÉSPERA DA PROVA');
+    expect(planPrompt({ ...base, mode: 'final' })).toContain('RETA FINAL');
+    expect(planPrompt(base)).toContain('ativacao (perguntas diagnósticas');
+  });
+});
 
 describe('roteiro', () => {
   it('limpa marcação e direções que a voz leria', () => {

@@ -15,7 +15,10 @@ export interface AudioReview {
   quiz: { enunciado: string; alternativas: string[] }[] | null; quizStatus: string; quizResult: { score: number; answers: number[] } | null;
   positionMs: number; maxPositionMs: number; completed: boolean; music: boolean | null; speed: number | null;
   blocks?: { done: number; total: number } | null;
+  mode?: AudioMode;
 }
+// weekly: revisão semanal; final: semanal na reta final; eve: véspera; pills: pílulas do bloco de revisão final.
+export type AudioMode = 'weekly' | 'final' | 'eve' | 'pills';
 export interface QuizResult { score: number; total: number; correct: number[]; comments: string[]; answers: number[] }
 
 // Preferências de escuta no aparelho (trilha, velocidade, volume), as mesmas na revisão da semana e na playlist.
@@ -40,7 +43,7 @@ export const isWorking = (s?: AudioStatus) => !!s && WORKING.has(s);
 export function stageLabel(r: AudioReview): string {
   switch (r.status) {
     case 'queued': return 'Preparando conteúdos';
-    case 'planning': return 'Planejando a revisão';
+    case 'planning': return r.mode === 'pills' ? 'Escolhendo os temas' : 'Planejando a revisão';
     case 'scripting': return 'Escrevendo o roteiro';
     case 'validating': return 'Conferindo o conteúdo';
     case 'narrating': return r.blocks?.total ? `Produzindo a narração (${r.blocks.done} de ${r.blocks.total} trechos)` : 'Produzindo a narração';
@@ -61,13 +64,13 @@ export function useMusicAvailable() {
 export function useAudioReview(taskId: string) {
   return useQuery({
     queryKey: ['audio-review', taskId],
-    queryFn: () => invoke<{ review: AudioReview | null; used: number; limit: number; available: boolean; early: boolean; date: string | null }>({ action: 'status', taskId }),
+    queryFn: () => invoke<{ review: AudioReview | null; used: number; limit: number; available: boolean; early: boolean; date: string | null; mode: AudioMode | null }>({ action: 'status', taskId }),
     refetchInterval: (q) => (isWorking(q.state.data?.review?.status) ? 4000 : false),
     refetchOnWindowFocus: true,
   });
 }
 
-export const startAudioReview = (taskId: string, duration: number, voice: string) => invoke<{ review: AudioReview }>({ action: 'start', taskId, duration, voice });
+export const startAudioReview = (taskId: string, duration: number, voice: string, pills?: number) => invoke<{ review: AudioReview }>({ action: 'start', taskId, duration, voice, pills });
 export const retryAudioReview = (id: string) => invoke<{ review: AudioReview }>({ action: 'retry', id });
 export const answerAudioQuiz = (id: string, answers: number[]) => invoke<QuizResult>({ action: 'quiz', id, answers });
 export const saveAudioProgress = (id: string, p: { positionMs: number; listenedMs: number; music?: boolean; speed?: number; completed?: boolean }) =>

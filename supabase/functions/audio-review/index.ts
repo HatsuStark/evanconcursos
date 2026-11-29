@@ -1,4 +1,5 @@
-// Edge Function "audio-review": revisão em áudio do dia de revisão semanal. POST:
+// Edge Function "audio-review": revisão em áudio do dia de revisão semanal, da véspera e dos blocos de revisão final
+// (pílulas). O modo sai da tarefa: weekly_review → weekly (ou final, na reta final); eve → eve; final_review → pills. POST:
 //   {action:'start', taskId, duration, voice} → {review}; cria (ou devolve a equivalente) e começa em segundo plano.
 //   {action:'status', taskId} → {review|null, used, limit}; retoma uma geração parada.
 //   {action:'links', id} → {blocks:[{index,url}]}; links temporários da narração (revisão pronta).
@@ -14,13 +15,14 @@ import { GeminiError, generateJson, type GeminiUsage } from '../../../shared/ai/
 import { guideCacheKey } from '../../../shared/ai/guide.ts';
 import { generateSpeech, wavToMp3 } from '../../../shared/ai/tts.ts';
 import {
-  AUDIO_PIPELINE_VERSION, AUDIO_PROMPT_VERSION, DURATIONS, ERROR_DAYS, GENERATIONS_PER_WEEKLY_TASK, MAX_ERROR_QUESTIONS, MAX_THEMES,
-  NARRATOR_STYLE, RECENT_DAYS, TTS_MODEL_DEFAULT, VOICES, WORDS_PER_MINUTE, type Duration, type VoiceKind,
+  AUDIO_PIPELINE_VERSION, DEFAULT_PILLS, DURATIONS, ERROR_DAYS, EVE_DURATION, GENERATIONS_PER_WEEKLY_TASK, MAX_ERROR_QUESTIONS, MAX_THEMES, MODE_MIN_THEME, MODE_MIX,
+  MODE_PROMPT_VERSION, NARRATOR_STYLE, PILL_COUNTS, PILL_MINUTES, PILL_REPEAT_DAYS, pillsDuration, RECENT_DAYS, TTS_MODEL_DEFAULT, VOICES, WORDS_PER_MINUTE,
+  type AudioMode, type VoiceKind,
 } from '../../../shared/audio/config.ts';
 import { buildMaterials, guideText, type ErrorQuestion, type GuideLike } from '../../../shared/audio/materials.ts';
 import { clipsOf } from '../../../shared/audio/playlist.ts';
-import { selectReview, type ThemeInput } from '../../../shared/audio/priority.ts';
-import { planPrompt, quizPrompt, reviewPrompt, scriptPrompt, type PromptContext } from '../../../shared/audio/prompts.ts';
+import { selectPills, selectReview, type ThemeInput } from '../../../shared/audio/priority.ts';
+import { pillsPlan, pillsScriptPrompt, planPrompt, quizPrompt, reviewPrompt, scriptPrompt, type PromptContext } from '../../../shared/audio/prompts.ts';
 import {
   applyReview, buildBlocks, buildTimeline, chapterGroups, ChapterScripts, checkScript, cleanQuiz, jsonSchemaOf, RetentionQuiz, ReviewPlan, ScriptReview,
   type Block, type QuizQuestion, type ReviewScript,
@@ -35,8 +37,10 @@ type Admin = ReturnType<typeof adminClient>;
 const BUCKET = 'review-audio', LINK_SECONDS = 4 * 3600;
 const LEASE_S = 140, BLOCK_LEASE_S = 90, QUIZ_LEASE_S = 90;
 const MAX_ATTEMPTS = 3, PARALLEL_BLOCKS = 3, STALE_MS = 45_000;
-// Playlist: revisões prontas mais recentes do concurso (cerca de um ano de revisões semanais).
-const LIBRARY_MAX = 60;
+// Playlist: revisões prontas mais recentes do concurso (cerca de um ano de revisões semanais, mais as da reta final).
+const LIBRARY_MAX = 90;
+// Reta final e véspera: temas de todo o conteúdo estudado (os concluídos mais recentes, até este teto).
+const STUDIED_MAX = 150;
 const textModel = () => Deno.env.get('AUDIO_MODEL') || defaultModel();
 const ttsModel = () => Deno.env.get('GEMINI_TTS_MODEL') || TTS_MODEL_DEFAULT;
 const limit = () => { const v = Number(Deno.env.get('AUDIO_GENERATIONS_PER_TASK')); return Number.isFinite(v) && v > 0 ? v : GENERATIONS_PER_WEEKLY_TASK; };
@@ -71,21 +75,28 @@ function isWorker(req: Request) {
 // ---------------------------------------------------------------------------------------------------------------
 // Coleta: temas do dia de revisão, desempenho real e materiais. Nada de nome, e-mail ou id do aluno vai para a IA.
 // ---------------------------------------------------------------------------------------------------------------
-interface Collected { ctx: Omit<PromptContext, 'themeIds'> & { themeIds: [string, string][] }; scriptKey: string; summary: { themes: { id: string; title: string; subject: string; bucket: string; minutes: number; reasons: string[] }[]; errors: number; materials: { id: string; kind: string; title: string }[] } }
+interface Collected { ctx: Omit<PromptContext, 'themeIds'> & { themeIds: [string, string][] }; plan?: ReturnType<typeof pillsPlan>; scriptKey: string; summary: { themes: { id: string; title: string; subject: string; bucket: string; minutes: number; reasons: string[] }[]; errors: number; materials: { id: string; kind: string; title: string }[] } }
 
-async function collect(admin: Admin, ownerId: string, task: { id: string; plan_id: string }, duration: Duration): Promise<Collected | null> {
+async function collect(admin: Admin, ownerId: string, task: { id: string; plan_id: string; subject_id: string | null }, duration: number, mode: AudioMode): Promise<Collected | null> {
   const today = todaySP();
   const { data: plan } = await admin.from('study_plans').select('notice_id').eq('id', task.plan_id).eq('owner_id', ownerId).single();
   const { data: notice } = await admin.from('notices').select('board, role_name').eq('id', plan!.notice_id).single();
-  // Temas: revisões vencidas (as da semana) e teoria concluída nos últimos dias.
+  // Temas: revisões vencidas (as da semana) e teoria concluída nos últimos dias. Na reta final, na véspera e nas pílulas,
+  // todo o conteúdo já estudado (nas pílulas, só a matéria do bloco): não entra teoria nova.
+  const whole = mode !== 'weekly';
+  let studied = admin.from('tasks').select('id, session_id, done_at').eq('owner_id', ownerId).eq('plan_id', task.plan_id).eq('kind', 'theory')
+    .not('session_id', 'is', null).not('done_at', 'is', null);
+  if (mode === 'pills' && task.subject_id) studied = studied.eq('subject_id', task.subject_id);
+  if (!whole) studied = studied.gte('done_at', daysAgo(RECENT_DAYS));
   const [{ data: due }, { data: recent }] = await Promise.all([
     admin.from('theory_reviews').select('task_id, session_id, stage, due_on, last_result').eq('owner_id', ownerId).eq('plan_id', task.plan_id)
-      .eq('status', 'pending').lte('due_on', today).order('due_on').limit(60),
-    admin.from('tasks').select('id, session_id, done_at').eq('owner_id', ownerId).eq('plan_id', task.plan_id).eq('kind', 'theory')
-      .not('session_id', 'is', null).gte('done_at', daysAgo(RECENT_DAYS)).limit(60),
+      .eq('status', 'pending').lte('due_on', today).order('due_on').limit(whole ? 200 : 60),
+    studied.order('done_at', { ascending: false }).limit(whole ? STUDIED_MAX : 60),
   ]);
   const bySession = new Map<string, { taskId: string; stage: number; dueOn: string | null; lastResult: ThemeInput['lastResult'] }>();
-  for (const r of due ?? []) bySession.set(r.session_id, { taskId: r.task_id, stage: r.stage, dueOn: r.due_on, lastResult: r.last_result });
+  // Pílulas: revisão vencida só conta se o tema for da matéria do bloco (vem da lista de estudados).
+  const studiedIds = new Set((recent ?? []).map((t) => t.session_id!));
+  for (const r of due ?? []) if (mode !== 'pills' || studiedIds.has(r.session_id)) bySession.set(r.session_id, { taskId: r.task_id, stage: r.stage, dueOn: r.due_on, lastResult: r.last_result });
   for (const t of recent ?? []) if (!bySession.has(t.session_id!)) bySession.set(t.session_id!, { taskId: t.id, stage: 0, dueOn: null, lastResult: null });
   if (!bySession.size) return null;
   const sessionIds = [...bySession.keys()];
@@ -116,7 +127,9 @@ async function collect(admin: Admin, ownerId: string, task: { id: string; plan_i
     : { data: [] };
   const themeOfQ = new Map<string, string>();
   for (const a of errAtt ?? []) if (!themeOfQ.has(a.qid) && bySession.has(a.session_id!)) themeOfQ.set(a.qid, a.session_id!);
-  const selection = selectReview(themes.slice(0, 40), (book ?? []).map((b) => ({ qid: b.qid, themeId: themeOfQ.get(b.qid) ?? null, times: b.wrong_count, lastAt: b.updated_at })), duration, today);
+  const errs = (book ?? []).map((b) => ({ qid: b.qid, themeId: themeOfQ.get(b.qid) ?? null, times: b.wrong_count, lastAt: b.updated_at }));
+  const selection = mode === 'pills' ? selectPills(themes, errs, Math.round(duration / PILL_MINUTES), today, await pilledThemes(admin, ownerId, task.plan_id))
+    : mode === 'weekly' ? selectReview(themes.slice(0, 40), errs, duration, today) : selectReview(themes, errs, duration, today, MODE_MIX[mode], MODE_MIN_THEME[mode]);
   selection.themes = selection.themes.slice(0, MAX_THEMES);
   selection.errors = selection.errors.slice(0, MAX_ERROR_QUESTIONS);
 
@@ -145,8 +158,11 @@ async function collect(admin: Admin, ownerId: string, task: { id: string; plan_i
     const p = q.payload as { enunciado?: string; alternativas?: { letra: string; texto: string }[] };
     return { qid: e.qid, themeId: e.themeId, enunciado: p.enunciado ?? '', alternativas: p.alternativas ?? [], gabarito: q.gabarito, resumo: (q.explanation as { resumo?: string } | null)?.resumo ?? '', times: e.times };
   }).filter((x): x is ErrorQuestion => x !== null && !!x.enunciado);
-  const { data: concepts } = await admin.from('tutor_concepts').select('name, essence, task_id, level, lapses').eq('owner_id', ownerId).eq('plan_id', task.plan_id)
-    .or('level.eq.atencao,lapses.gt.0').lte('due_on', today).limit(6);
+  // Conceitos da Aula guiada: só nas revisões semanais (pílulas são por tema; véspera não traz nada fora do essencial).
+  const { data: concepts } = mode === 'weekly' || mode === 'final'
+    ? await admin.from('tutor_concepts').select('name, essence, task_id, level, lapses').eq('owner_id', ownerId).eq('plan_id', task.plan_id)
+      .or('level.eq.atencao,lapses.gt.0').lte('due_on', today).limit(6)
+    : { data: [] };
 
   // Ids curtos para a IA (T1, T2…): o id interno não sai do servidor.
   const themeIds = new Map(selection.themes.map((t, i) => [t.id, `T${i + 1}`]));
@@ -157,18 +173,31 @@ async function collect(admin: Admin, ownerId: string, task: { id: string; plan_i
   });
   const versions = themeMats.flatMap((t) => t.versions).sort();
   const scriptKey = await sha256Hex(JSON.stringify({
-    v: AUDIO_PIPELINE_VERSION, p: AUDIO_PROMPT_VERSION, m: textModel(), duration, versions,
+    v: AUDIO_PIPELINE_VERSION, p: MODE_PROMPT_VERSION[mode], mode, m: textModel(), duration, versions,
     sel: selection.themes.map((t) => [t.id, t.bucket, t.stage, t.lastResult, t.attempts, t.wrong]), err: selection.errors.map((e) => [e.qid, e.times]),
     mats: await Promise.all(materials.map((m) => sha256Hex(m.text))),
   }));
+  const subject = mode === 'pills' && task.subject_id ? subjectName.get(task.subject_id) ?? selection.themes[0]?.subject ?? '' : '';
+  const ctx = { banca: String(notice?.board ?? ''), cargo: String(notice?.role_name ?? ''), duration, selection, themeIds: [...themeIds.entries()] as [string, string][], materials, mode, ...(subject ? { subject } : {}) };
   return {
-    scriptKey,
-    ctx: { banca: String(notice?.board ?? ''), cargo: String(notice?.role_name ?? ''), duration, selection, themeIds: [...themeIds.entries()], materials },
+    scriptKey, ctx,
+    ...(mode === 'pills' ? { plan: pillsPlan({ ...ctx, themeIds }) } : {}),
     summary: {
       themes: selection.themes.map((t) => ({ id: themeIds.get(t.id)!, title: t.title, subject: t.subject, bucket: t.bucket, minutes: t.minutes, reasons: t.reasons })),
       errors: errors.length, materials: materials.map((m) => ({ id: m.id, kind: m.kind, title: m.title })),
     },
   };
+}
+
+async function pilledThemes(admin: Admin, ownerId: string, planId: string) {
+  const { data } = await admin.from('audio_reviews').select('created_at, inputs').eq('owner_id', ownerId).eq('plan_id', planId).eq('mode', 'pills')
+    .neq('status', 'failed').gte('created_at', daysAgo(PILL_REPEAT_DAYS)).limit(100);
+  const out = new Map<string, number>();
+  for (const r of data ?? []) {
+    const ago = Math.max(0, Math.floor((Date.now() - Date.parse(r.created_at)) / 86_400_000));
+    for (const [session] of (r.inputs?.ctx?.themeIds ?? []) as [string, string][]) out.set(session, Math.min(out.get(session) ?? Infinity, ago));
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -180,28 +209,40 @@ const addUsage = (u: Usage | undefined, g: GeminiUsage | null): Usage => ({
   input: (u?.input ?? 0) + (g?.inputTokens ?? 0), output: (u?.output ?? 0) + (g?.outputTokens ?? 0), thinking: (u?.thinking ?? 0) + (g?.thinkingTokens ?? 0),
   calls: (u?.calls ?? 0) + 1, retries: u?.retries ?? 0,
 });
-const promptCtx = (r: Review): PromptContext => ({ ...r.inputs.ctx, themeIds: new Map(r.inputs.ctx.themeIds) });
+const promptCtx = (r: Review): PromptContext => ({ ...r.inputs.ctx, mode: r.mode ?? 'weekly', themeIds: new Map(r.inputs.ctx.themeIds) });
 
 async function ai<T>(admin: Admin, r: Review, op: string, prompt: string, schema: Parameters<typeof generateJson>[0]['schema'], timeoutMs = 120_000, thinkingLevel: 'low' | 'medium' = 'low') {
   const model = textModel(), started = Date.now();
   try {
     const res = await generateJson({ apiKey: keyFor(model), model, parts: [{ text: prompt }], schema, jsonSchema: jsonSchemaOf(schema), temperature: 0.4, thinkingLevel, timeoutMs });
-    await logUsage(admin, { ownerId: r.owner_id, operation: op, model, promptVersion: AUDIO_PROMPT_VERSION, usage: res.usage, latencyMs: Date.now() - started, status: 'ok' });
+    await logUsage(admin, { ownerId: r.owner_id, operation: op, model, promptVersion: r.prompt_version, usage: res.usage, latencyMs: Date.now() - started, status: 'ok' });
     return { data: res.data as T, usage: res.usage };
   } catch (e) {
-    await logUsage(admin, { ownerId: r.owner_id, operation: op, model, promptVersion: AUDIO_PROMPT_VERSION, usage: e instanceof GeminiError ? e.usage : null, latencyMs: Date.now() - started, status: 'error', error: (e as Error).message }).catch(() => {});
+    await logUsage(admin, { ownerId: r.owner_id, operation: op, model, promptVersion: r.prompt_version, usage: e instanceof GeminiError ? e.usage : null, latencyMs: Date.now() - started, status: 'error', error: (e as Error).message }).catch(() => {});
     throw e;
   }
 }
 
+const EMPTY: Record<AudioMode, string> = {
+  weekly: 'Não há conteúdo estudado com apostila para revisar nesta semana.',
+  final: 'Não há conteúdo estudado com apostila para revisar.',
+  eve: 'Não há conteúdo estudado com apostila para revisar.',
+  pills: 'Não há tema estudado com apostila nesta matéria para virar pílula.',
+};
+
 async function stepCollect(admin: Admin, r: Review) {
-  const c = await collect(admin, r.owner_id, { id: r.task_id, plan_id: r.plan_id }, r.duration_min);
-  if (!c) throw new Fatal('Não há conteúdo estudado com apostila para revisar nesta semana.');
+  const mode = (r.mode ?? 'weekly') as AudioMode;
+  const { data: task } = await admin.from('tasks').select('subject_id').eq('id', r.task_id).single();
+  const c = await collect(admin, r.owner_id, { id: r.task_id, plan_id: r.plan_id, subject_id: task?.subject_id ?? null }, r.duration_min, mode);
+  if (!c) throw new Fatal(EMPTY[mode]);
+  const { plan, ...inputs } = c;
   // Roteiro equivalente já pronto (mesmo conteúdo e duração, outra voz ou outra revisão): só falta narrar.
   const { data: same } = await admin.from('audio_reviews').select('plan, script, timeline, issues, quiz, quiz_status').eq('owner_id', r.owner_id)
     .eq('inputs->>scriptKey', c.scriptKey).not('script', 'is', null).neq('id', r.id).limit(1).maybeSingle();
-  if (same?.script) return { inputs: { ...c, reusedScript: true }, plan: same.plan, script: same.script, issues: same.issues, quiz: same.quiz, quiz_status: same.quiz_status === 'done' ? 'done' : 'pending', status: 'validating' };
-  return { inputs: c, status: 'planning' };
+  if (same?.script) return { inputs: { ...inputs, reusedScript: true }, plan: same.plan, script: same.script, issues: same.issues, quiz: same.quiz, quiz_status: same.quiz_status === 'done' ? 'done' : 'pending', status: 'validating' };
+  // Pílulas: o plano já saiu da seleção (sem IA).
+  if (plan) return { inputs, plan, status: 'scripting' };
+  return { inputs, status: 'planning' };
 }
 
 async function stepPlan(admin: Admin, r: Review) {
@@ -221,7 +262,8 @@ async function stepScript(admin: Admin, r: Review) {
     const refs = new Set(plan.capitulos.filter((c) => g.includes(c.id)).flatMap((c) => c.referencias));
     const themes = new Set(plan.capitulos.filter((c) => g.includes(c.id)).flatMap((c) => c.temas));
     const mats = ctx.materials.filter((m) => refs.has(m.id) || (m.themeId && themes.has(m.themeId)));
-    const res = await ai<{ capitulos: { id: string; segmentos: ReviewScript['capitulos'][number]['segmentos'] }[] }>(admin, r, 'audio_script', scriptPrompt(ctx, plan, g, mats.length ? mats : ctx.materials), ChapterScripts, 130_000);
+    const prompt = (ctx.mode === 'pills' ? pillsScriptPrompt : scriptPrompt)(ctx, plan, g, mats.length ? mats : ctx.materials);
+    const res = await ai<{ capitulos: { id: string; segmentos: ReviewScript['capitulos'][number]['segmentos'] }[] }>(admin, r, 'audio_script', prompt, ChapterScripts, 130_000);
     usage = addUsage(usage, res.usage);
     return res.data.capitulos;
   }));
@@ -396,16 +438,37 @@ function publicReview(r: Review) {
     quiz: r.quiz_status === 'done' ? (r.quiz?.questoes ?? []).map((q: QuizQuestion) => ({ enunciado: q.enunciado, alternativas: q.alternativas })) : null,
     quizStatus: r.quiz_status, quizResult: r.quiz_done_at ? { score: r.quiz_score, answers: r.quiz_answers } : null,
     positionMs: r.position_ms, maxPositionMs: r.max_position_ms, completed: !!r.completed_at, music: r.music, speed: r.speed,
-    createdAt: r.created_at,
+    createdAt: r.created_at, mode: r.mode ?? 'weekly',
   };
 }
 
-// Só no dia da revisão semanal (ou depois, com a semana aberta). Admin e AUDIO_EARLY_EMAILS podem gerar antes.
-async function weeklyTask(client: ReturnType<typeof adminClient>, taskId: string, early: boolean) {
-  const { data } = await client.from('tasks').select('id, plan_id, kind, date, superseded_in_version').eq('id', taskId).maybeSingle();
-  if (!data || data.kind !== 'weekly_review' || data.superseded_in_version) return null;
-  return String(data.date) <= todaySP() || early ? data : null;
+// Tarefa com áudio e o modo dela. Revisão semanal na reta final: já há bloco de revisão final ou pente-fino até o dia dela.
+// Bloco de revisão final sem matéria não tem pílulas.
+async function audioTask(client: ReturnType<typeof adminClient>, taskId: string) {
+  const { data } = await client.from('tasks').select('id, plan_id, kind, date, subject_id, superseded_in_version').eq('id', taskId).maybeSingle();
+  if (!data || data.superseded_in_version) return null;
+  let mode: AudioMode;
+  if (data.kind === 'eve') mode = 'eve';
+  else if (data.kind === 'final_review' && data.subject_id) mode = 'pills';
+  else if (data.kind === 'weekly_review') {
+    const { data: fin } = await client.from('tasks').select('id').eq('plan_id', data.plan_id).in('kind', ['final_review', 'pente_fino'])
+      .is('superseded_in_version', null).lte('date', data.date).limit(1);
+    mode = fin?.length ? 'final' : 'weekly';
+  } else return null;
+  return { ...data, mode };
 }
+// Só no dia da tarefa (ou depois). Admin e AUDIO_EARLY_EMAILS podem gerar antes.
+const isDue = (t: { date: string }, early: boolean) => String(t.date) <= todaySP() || early;
+// Duração pedida, conferida por modo: véspera fixa; pílulas pelo número delas.
+function durationFor(mode: AudioMode, asked: unknown, pills: unknown) {
+  if (mode === 'eve') return EVE_DURATION;
+  if (mode === 'pills') return pillsDuration((PILL_COUNTS as readonly number[]).includes(Number(pills)) ? Number(pills) : DEFAULT_PILLS);
+  return (DURATIONS as readonly number[]).includes(Number(asked)) ? Number(asked) : 20;
+}
+const LIMIT_MSG: Record<AudioMode, string> = {
+  weekly: 'Você já gerou a revisão em áudio desta semana.', final: 'Você já gerou a revisão em áudio desta semana.',
+  eve: 'Você já gerou o áudio da véspera.', pills: 'Você já gerou as pílulas deste bloco.',
+};
 
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
@@ -438,29 +501,32 @@ Deno.serve(async (req) => {
         const { data: bs } = await admin.from('audio_review_blocks').select('status').eq('review_id', r.id);
         blocks = { done: (bs ?? []).filter((b) => b.status === 'done').length, total: bs?.length ?? 0 };
       }
-      const { data: t } = await auth.client.from('tasks').select('kind, date').eq('id', String(body.taskId ?? '')).maybeSingle();
-      const due = !!t && t.kind === 'weekly_review' && String(t.date) <= todaySP();
-      const early = !due && !!t && t.kind === 'weekly_review' && earlyAccess(auth.user.email ?? '');
-      return json(200, { review: r ? { ...publicReview(r), blocks } : null, used: (rows ?? []).filter((x) => x.status !== 'failed').length, limit: limit(), available: due || early, early, date: t?.date ?? null });
+      const t = await audioTask(auth.client, String(body.taskId ?? ''));
+      const due = !!t && isDue(t, false);
+      const early = !due && !!t && earlyAccess(auth.user.email ?? '');
+      return json(200, { review: r ? { ...publicReview(r), blocks } : null, used: (rows ?? []).filter((x) => x.status !== 'failed').length, limit: limit(), available: due || early, early, date: t?.date ?? null, mode: t?.mode ?? null });
     }
 
     if (body.action === 'start') {
-      const task = await weeklyTask(auth.client, String(body.taskId ?? ''), earlyAccess(auth.user.email ?? ''));
-      if (!task) return json(400, { error: 'A revisão em áudio fica disponível no dia da revisão semanal.' });
-      const duration = (DURATIONS as readonly number[]).includes(Number(body.duration)) ? Number(body.duration) as Duration : 20;
+      const task = await audioTask(auth.client, String(body.taskId ?? ''));
+      if (!task || !isDue(task, earlyAccess(auth.user.email ?? ''))) return json(400, { error: 'O áudio fica disponível no dia da tarefa.' });
+      const mode = task.mode, duration = durationFor(mode, body.duration, body.pills);
       const voice: VoiceKind = body.voice === 'masculina' ? 'masculina' : 'feminina';
       // A chave final depende do conteúdo (coletado pelo worker); aqui, a da configuração. Mesma configuração = mesma revisão.
-      const key = await sha256Hex([AUDIO_PIPELINE_VERSION, AUDIO_PROMPT_VERSION, textModel(), ttsModel(), task.id, duration, voice].join('|'));
+      const key = await sha256Hex([AUDIO_PIPELINE_VERSION, MODE_PROMPT_VERSION[mode], mode, textModel(), ttsModel(), task.id, duration, voice].join('|'));
       const { data: rows } = await admin.from('audio_reviews').select('*').eq('owner_id', ownerId).eq('task_id', task.id);
       const same = (rows ?? []).find((x) => x.cache_key === key);
       if (same && same.status !== 'failed') return json(200, { review: publicReview(same) });
       if (same) return json(200, { review: publicReview(await retry(admin, same)) });
       if ((rows ?? []).filter((x) => x.status !== 'failed').length >= limit()) {
-        return json(403, { error: 'Você já gerou a revisão em áudio desta semana.', code: 'limit' });
+        return json(403, { error: LIMIT_MSG[mode], code: 'limit' });
       }
+      // Pílulas e véspera: só áudio, sem miniavaliação.
+      const noQuiz = mode === 'pills' || mode === 'eve';
       const { data: created, error } = await admin.from('audio_reviews').insert({
-        owner_id: ownerId, plan_id: task.plan_id, task_id: task.id, cache_key: key, duration_min: duration, voice,
-        pipeline_version: AUDIO_PIPELINE_VERSION, prompt_version: AUDIO_PROMPT_VERSION, text_model: textModel(), tts_model: ttsModel(),
+        owner_id: ownerId, plan_id: task.plan_id, task_id: task.id, cache_key: key, duration_min: duration, voice, mode,
+        pipeline_version: AUDIO_PIPELINE_VERSION, prompt_version: MODE_PROMPT_VERSION[mode], text_model: textModel(), tts_model: ttsModel(),
+        ...(noQuiz ? { quiz_status: 'done', quiz: { questoes: [] } } : {}),
       }).select('*').single();
       if (error) {
         // Corrida (dois cliques): devolve a que entrou.
@@ -476,7 +542,7 @@ Deno.serve(async (req) => {
       // Playlist: as revisões prontas do concurso, os trechos (capítulos com os temas) e a situação de cada tema (revisão
       // de teoria vencida e acerto nas questões), para a fila automática. Sem IA.
       const planId = String(body.planId ?? '');
-      const { data: rows } = await admin.from('audio_reviews').select('id, created_at, timeline, plan, inputs, script, duration_ms, voice, task_id')
+      const { data: rows } = await admin.from('audio_reviews').select('id, created_at, timeline, plan, inputs, script, duration_ms, voice, task_id, mode')
         .eq('owner_id', ownerId).eq('plan_id', planId).eq('status', 'ready').order('created_at', { ascending: false }).limit(LIBRARY_MAX);
       const reviews = (rows ?? []).filter((x) => x.timeline?.chapters?.length);
       const clips = reviews.flatMap((x) => clipsOf({
@@ -508,7 +574,7 @@ Deno.serve(async (req) => {
       }
       const dateOf = new Map((tasks ?? []).map((t) => [t.id, String(t.date)]));
       return json(200, {
-        reviews: reviews.map((x) => ({ id: x.id, title: x.script?.titulo ?? x.plan?.titulo ?? 'Revisão em áudio', createdAt: x.created_at, weekOf: dateOf.get(x.task_id) ?? null, durationMs: x.duration_ms, voice: x.voice, timeline: x.timeline })),
+        reviews: reviews.map((x) => ({ id: x.id, title: x.script?.titulo ?? x.plan?.titulo ?? 'Revisão em áudio', createdAt: x.created_at, weekOf: dateOf.get(x.task_id) ?? null, durationMs: x.duration_ms, voice: x.voice, timeline: x.timeline, mode: x.mode })),
         clips,
         themes: ids.map((id) => { const s = stat.get(id); return { id, ...info.get(id)!, overdue: overdue.has(id), attempts: s?.n ?? 0, acc: s?.n ? s.c / s.n : null }; }),
       });

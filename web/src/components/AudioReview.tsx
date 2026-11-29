@@ -2,27 +2,54 @@ import { useQueryClient } from '@tanstack/react-query';
 import { CheckCircle2, Download, Headphones, ListMusic, ListOrdered, Music, Pause, Play, RotateCcw, RotateCw, Volume2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { DEFAULT_DURATION, DEFAULT_VOICE, DURATIONS } from '../../../shared/audio/config.ts';
+import { DEFAULT_DURATION, DEFAULT_PILLS, DEFAULT_VOICE, DURATIONS, EVE_DURATION, PILL_COUNTS, pillsDuration } from '../../../shared/audio/config.ts';
 import {
   answerAudioQuiz, buildAudio, fmtTime, isWorking, readPrefs, retryAudioReview, saveAudioProgress, stageLabel, startAudioReview, useAudioReview, useMusicAvailable, writePrefs,
-  type AudioReview as Review, type QuizResult,
+  type AudioMode, type AudioReview as Review, type QuizResult,
 } from '../lib/audioReview.ts';
 
 const SPEEDS = [0.75, 1, 1.25, 1.5, 1.75, 2];
 const BUCKET = { recentes: 'recente', anteriores: 'reforço', erros: 'erros' } as Record<string, string>;
 
-// "Sua revisão em áudio": no dia da revisão semanal, uma revisão falada e personalizada (perguntas antes das respostas,
-// pausas para lembrar, correção), gerada sob pedido. Pode sair da página enquanto ela é preparada.
+// Textos por modo. Reta final: semanal sem teoria nova; véspera: curta e calma; pílulas: bloco de revisão final.
+const COPY: Record<AudioMode, { title: string; tagline: string; intro: string; when: string; used: string; per: string }> = {
+  weekly: {
+    title: 'Sua revisão em áudio', tagline: 'Um professor revisando com você o que você estudou: perguntas, pausas para lembrar e correção.',
+    intro: 'Feita com os temas desta semana, os erros que você teve e as apostilas. Escute sem olhar a tela: responda de cabeça nas pausas. Dá para baixar o MP3.',
+    when: 'Fica disponível no dia da revisão semanal', used: 'A revisão em áudio desta semana já foi gerada.', per: 'por revisão semanal',
+  },
+  final: {
+    title: 'Sua revisão em áudio · reta final', tagline: 'Sem teoria nova: o que mais cai, o que você erra e as pegadinhas, em ritmo rápido.',
+    intro: 'Feita com todo o conteúdo que você já estudou, priorizando os temas mais cobrados, os que você erra e os que está há mais tempo sem ver. Responda de cabeça nas pausas. Dá para baixar o MP3.',
+    when: 'Fica disponível no dia da revisão semanal', used: 'A revisão em áudio desta semana já foi gerada.', per: 'por revisão semanal',
+  },
+  eve: {
+    title: 'Áudio da véspera', tagline: 'Revisão leve e calma para chegar seguro: o essencial para memorizar e as pegadinhas clássicas.',
+    intro: `Cerca de ${EVE_DURATION} minutos, sem nada novo: mnemônicos, pontos para memorizar e as pegadinhas mais comuns de todas as matérias. Ótimo para ouvir à noite ou no caminho da prova.`,
+    when: 'Fica disponível na véspera da prova', used: 'O áudio da véspera já foi gerado.', per: 'na véspera',
+  },
+  pills: {
+    title: 'Pílulas de prova em áudio', tagline: 'Áudios curtos, um por tema, com os pontos que mais caem nesta matéria.',
+    intro: 'Cada pílula tem ~3 min e o mesmo ritmo: "Cai assim" (certo ou errado no estilo da banca), "Quem é quem", "Relâmpago" (prazos e números), "Pegadinha" e "Pra guardar". Responda de cabeça nas pausas; dá para pular ou repetir uma pílula só.',
+    when: 'Fica disponível no dia deste bloco', used: 'As pílulas deste bloco já foram geradas.', per: 'por bloco de revisão final',
+  },
+};
+
+// "Sua revisão em áudio": no dia da revisão semanal, na véspera e nos blocos de revisão final (pílulas), uma revisão
+// falada e personalizada (perguntas antes das respostas, pausas para lembrar, correção), gerada sob pedido. Pode sair da
+// página enquanto ela é preparada.
 export function AudioReview({ taskId }: { taskId: string }) {
   const qc = useQueryClient();
   const q = useAudioReview(taskId);
   const [duration, setDuration] = useState<number>(DEFAULT_DURATION);
+  const [pills, setPills] = useState<number>(DEFAULT_PILLS);
   const [voice, setVoice] = useState<string>(DEFAULT_VOICE);
   const [music, setMusic] = useState<boolean>(readPrefs().music ?? true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const review = q.data?.review ?? null;
   const musicQ = useMusicAvailable(), musicOk = musicQ.data === true;
+  const mode: AudioMode = review?.mode ?? q.data?.mode ?? 'weekly', copy = COPY[mode];
 
   async function run(fn: () => Promise<{ review: Review }>) {
     setBusy(true); setError('');
@@ -35,8 +62,8 @@ export function AudioReview({ taskId }: { taskId: string }) {
     <div className="daily-review-head">
       <Headphones size={22} style={{ color: 'var(--lime)' }} />
       <div style={{ flex: 1, minWidth: 200 }}>
-        <strong>Sua revisão em áudio</strong>
-        <div className="muted small">{review?.title ?? 'Um professor revisando com você o que você estudou: perguntas, pausas para lembrar e correção.'}</div>
+        <strong>{copy.title}</strong>
+        <div className="muted small">{review?.title ?? copy.tagline}</div>
       </div>
     </div>
   );
@@ -48,24 +75,23 @@ export function AudioReview({ taskId }: { taskId: string }) {
     const used = q.data?.used ?? 0, limit = q.data?.limit ?? 1;
     if (!q.data?.available) {
       const d = q.data?.date ? new Date(`${q.data.date}T12:00:00`).toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' }) : null;
-      return <div className="glass card grid" style={{ gap: 10 }}>{head}<p className="muted small" style={{ margin: 0 }}>Fica disponível no dia da revisão semanal{d ? ` (${d})` : ''}.</p></div>;
+      return <div className="glass card grid" style={{ gap: 10 }}>{head}<p className="muted small" style={{ margin: 0 }}>{copy.when}{d ? ` (${d})` : ''}.</p></div>;
     }
     return (
       <div className="glass card grid" style={{ gap: 12 }}>
         {head}
-        <p className="muted small" style={{ margin: 0 }}>
-          Feita com os temas desta semana, os erros que você teve e as apostilas. Escute sem olhar a tela: responda de cabeça nas pausas. Dá para baixar o MP3.
-        </p>
+        <p className="muted small" style={{ margin: 0 }}>{copy.intro}</p>
         <div className="audio-options">
-          <Choice label="Duração" value={String(duration)} onChange={(v) => setDuration(Number(v))} options={DURATIONS.map((d) => ({ v: String(d), t: d === 10 ? '10 min · expressa' : d === 20 ? '20 min · recomendada' : '30 min · aprofundada' }))} />
+          {mode === 'pills' ? <Choice label="Pílulas" value={String(pills)} onChange={(v) => setPills(Number(v))} options={PILL_COUNTS.map((n) => ({ v: String(n), t: `${n} · ~${pillsDuration(n)} min` }))} />
+            : mode !== 'eve' && <Choice label="Duração" value={String(duration)} onChange={(v) => setDuration(Number(v))} options={DURATIONS.map((d) => ({ v: String(d), t: d === 10 ? '10 min · expressa' : d === 20 ? '20 min · recomendada' : '30 min · aprofundada' }))} />}
           <Choice label="Voz" value={voice} onChange={setVoice} options={[{ v: 'feminina', t: 'Feminina' }, { v: 'masculina', t: 'Masculina' }]} />
           {musicOk && <Choice label="Ambiente" value={music ? 'lofi' : 'sem'} onChange={(v) => { setMusic(v === 'lofi'); writePrefs({ music: v === 'lofi' }); }} options={[{ v: 'lofi', t: 'Trilha lo-fi' }, { v: 'sem', t: 'Sem música' }]} />}
         </div>
         {error && <p className="error" style={{ margin: 0 }}>{error}</p>}
         <div className="daily-review-head">
-          <button className="btn" disabled={busy || used >= limit} onClick={() => run(() => startAudioReview(taskId, duration, voice))}><Headphones size={16} /> Gerar revisão em áudio</button>
+          <button className="btn" disabled={busy || used >= limit} onClick={() => run(() => startAudioReview(taskId, duration, voice, mode === 'pills' ? pills : undefined))}><Headphones size={16} /> {mode === 'pills' ? 'Gerar pílulas' : mode === 'eve' ? 'Gerar áudio da véspera' : 'Gerar revisão em áudio'}</button>
           {q.data?.early && <span className="chip">Acesso antecipado</span>}
-          <span className="faint small">{used >= limit ? 'A revisão em áudio desta semana já foi gerada.' : `${limit === 1 ? 'Uma geração' : `${limit} gerações`} por revisão semanal · leva alguns minutos`}</span>
+          <span className="faint small">{used >= limit ? copy.used : `${limit === 1 ? 'Uma geração' : `${limit} gerações`} ${copy.per} · leva alguns minutos`}</span>
         </div>
       </div>
     );
