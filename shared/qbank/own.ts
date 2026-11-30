@@ -90,10 +90,16 @@ export const onlyCredit = (html: string) =>
 // Comando fala em termo destacado/sublinhado e nada vem marcado (nem no enunciado, nem no texto, sem anexo), ou a marca está
 // só em parte das alternativas ("cuja palavra em destaque…" com negrito numa só): a transcrição do PCI perde o negrito e a
 // Quest às vezes também; sem saber qual é o termo, não dá para responder.
+// Também quando o comando é genérico e cada alternativa cita o trecho e fala da "palavra destacada" nele: alternativa assim
+// sem marca perdeu o negrito na transcrição (ex.: "Em “o desenho da sociedade…”, a palavra destacada…").
+const ALT_REFERS = /\b(palavras?|express(ão|ões)|termos?|vocábulos?|trechos?|verbos?|formas? verba(l|is)|pronomes?|conjunç(ão|ões)|locuç(ão|ões))\s+(destacad|sublinhad|grifad|em destaque|em negrito)/i;
 export const lacksMark = (p: { enunciado: string; alternativas?: { texto: string }[]; textos?: string[]; anexos?: string[] }) => {
-  if (!missingMark(p.enunciado ?? '') || p.anexos?.length || (p.textos ?? []).some(hasMark)) return false;
+  if (p.anexos?.length || (p.textos ?? []).some(hasMark)) return false;
   const alts = p.alternativas ?? [];
-  return !alts.length || !alts.every((a) => hasMark(a.texto ?? ''));
+  if (missingMark(p.enunciado ?? '')) return !alts.length || !alts.every((a) => hasMark(a.texto ?? ''));
+  // Enunciado que fala de aspas ou de "destacar" já diz qual é o trecho destacado (o que está entre aspas).
+  if (/\baspas\b|\bdestac(ar|a|am|ou)\b/i.test(p.enunciado ?? '')) return false;
+  return alts.some((a) => ALT_REFERS.test(a.texto ?? '') && !hasMark(a.texto ?? ''));
 };
 
 // `dropped`: ids das descartadas por falta de texto ou de destaque, para o importador tirar do banco as que entraram antes da regra.

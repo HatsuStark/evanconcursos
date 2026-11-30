@@ -30,7 +30,8 @@ const ids: string[] = (await db.query(`
     and coalesce(jsonb_array_length(payload->'anexos'), 0) = 0
     and ((materia ~* 'portuguesa|interpreta|literatura|reda[cç][aã]o'
           and not exists (select 1 from jsonb_array_elements_text(coalesce(payload->'textos', '[]'::jsonb)) t where length(t) >= 600))
-      or payload->>'enunciado' ~* 'destacad|em destaque|sublinhad|em negrito|grifad')`,
+      or payload->>'enunciado' ~* 'destacad|em destaque|sublinhad|em negrito|grifad'
+      or payload->>'alternativas' ~* 'destacad|em destaque|sublinhad|em negrito|grifad')`,
   ALL ? [] : [`${OWN_PREFIX}%`])).rows.map((r) => r.qid);
 console.log(`Candidatas: ${ids.length}.`);
 let scanned = 0;

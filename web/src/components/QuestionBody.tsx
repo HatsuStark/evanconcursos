@@ -9,13 +9,20 @@ export const safe = (html: string) => ({ __html: DOMPurify.sanitize(html, { USE_
 // o texto não mostra, senão a imagem aparece duas vezes.
 export const extraImages = (srcs: string[], ...html: string[]) => srcs.filter((src) => !html.some((h) => h.includes(src)));
 
+// Comando que pede o termo "sublinhado"/"grifado" mas a transcrição trouxe a marca em negrito (sem <u>): o negrito
+// aparece também sublinhado, para a tela bater com o que o comando diz.
+export const underlineBold = (q: Pick<Question, 'enunciado' | 'textos' | 'alternativas'>) => {
+  const alts = q.alternativas.map((a) => a.texto).join('\n');
+  return /sublinhad|grifad/i.test(q.enunciado + alts) && !/<u\b/i.test([q.enunciado, alts, ...q.textos].join('\n'));
+};
+
 // Enunciado e alternativas com seleção e tachado. Com `gabarito`, mostra certa/errada (questão corrigida).
 export function QuestionBody({ q, number, chosen, struck, gabarito, locked, onSelect, onStrike }: {
   q: Question; number: number; chosen: string | null; struck: string[]; gabarito: string | null; locked: boolean;
   onSelect: (letra: string) => void; onStrike: (letra: string) => void;
 }) {
   return (
-    <>
+    <div className={underlineBold(q) ? 'q-underline' : undefined} style={{ display: 'contents' }}>
       <header className="q-meta">
         <strong>Questão {number}</strong>
         <span className="faint small">ID {q.qid}</span>
@@ -45,6 +52,6 @@ export function QuestionBody({ q, number, chosen, struck, gabarito, locked, onSe
           );
         })}
       </div>
-    </>
+    </div>
   );
 }

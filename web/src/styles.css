@@ -463,6 +463,7 @@ a.task-title:hover { color: var(--cyan); }
 .q-opt:disabled { cursor: default; }
 .q-opt b { display: grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: 50%; background: var(--surface-3); font-size: 13px; }
 .q-opt p { margin: 0; }
+.q-underline :is(.q-body, .q-texts, .q-opt-text) :is(b, strong) { text-decoration: underline; text-underline-offset: 3px; }
 .q-opt.picked {
   border-color: var(--cyan); background: color-mix(in srgb, var(--cyan) 14%, var(--well));
   box-shadow: 0 0 0 2px var(--cyan), 0 0 18px color-mix(in srgb, var(--cyan) 35%, transparent);

@@ -99,6 +99,14 @@ describe('banco próprio', () => {
     expect(lacksMark({ ...p, enunciado: '<p>Qual é a capital?</p>' })).toBe(false);
   });
 
+  it('lacksMark: comando genérico e alternativas que falam da palavra destacada sem marca', () => {
+    const alt = (t: string) => ({ texto: `<p>Em “${t}” (1o parágrafo), a palavra destacada foi empregada em sentido figurado.</p>` });
+    const p = { enunciado: '<p>Assinale a alternativa correta em relação ao sentido com que as palavras foram empregadas no texto.</p>', alternativas: [alt('o desenho da sociedade'), alt('uma <strong>encruzilhada</strong>')] };
+    expect(lacksMark(p)).toBe(true);
+    expect(lacksMark({ ...p, alternativas: [alt('o <b>desenho</b> da sociedade'), alt('uma <strong>encruzilhada</strong>')] })).toBe(false);
+    expect(lacksMark({ ...p, alternativas: [{ texto: '<p>O servidor foi destacado para a função.</p>' }] })).toBe(false);
+    expect(lacksMark({ ...p, enunciado: '<p>O emprego de aspas para destacar o trecho “Eu te amo” deve-se ao fato de que</p>' })).toBe(false);
+  });
   it('lacksMark: marca em só parte das alternativas (negrito perdido nas outras)', () => {
     const p = { enunciado: '<p>Assinale a alternativa cuja palavra em destaque está em sentido figurado.</p>', textos: ['<p>Brincar é…</p>'], anexos: [],
       alternativas: [{ texto: '<p>“... uma dança espontânea...”</p>' }, { texto: '<p>“... suas <strong>habilidades</strong>...”</p>' }] };
