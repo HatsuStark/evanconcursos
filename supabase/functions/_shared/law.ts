@@ -5,6 +5,7 @@ import { sourceRef } from '../../../shared/ai/guide.ts';
 import { inRanges, rangesOrFilter, resolveSessionRefs, type LawRef } from '../../../shared/legal/refs.ts';
 import { lawByKey, type LawEntry } from '../../../shared/legal/registry.ts';
 import { selectArticles } from '../../../shared/legal/select.ts';
+import { lawExcerpts } from '../../../shared/legal/excerpt.ts';
 import { ownLaws } from './legal.ts';
 
 export const MAX_ARTICLES = 25;
@@ -42,5 +43,12 @@ export async function loadLawSources(admin: SupabaseClient, p: { title: string; 
     const hotKeys = new Set(hot);
     ({ picked: articles, omitted } = selectArticles(provided.map((a) => ({ ...a, hot: hotKeys.has(`${a.lawKey}:${a.label}`) })), MAX_ARTICLES, { title: p.title, topics: p.topics }));
   }
-  return { articles, extra, omitted, refs, all: provided, law: articles.map((a) => ({ ref: sourceRef(a.lawKey, a.label, extra), text: a.text.slice(0, 1500) })) };
+  return { articles, extra, omitted, refs, all: provided, law: lawTexts(articles, p, extra) };
+}
+
+// Incisos citados no título ou nos tópicos ("art. 5º, incisos XXXVI a LXXVIII") e orçamento dividido: artigo longo não é
+// mais cortado nos primeiros 1.500 caracteres (o art. 5º parava no inciso X).
+function lawTexts(articles: LoadedArticle[], p: { title: string; topics: string[] }, extra: LawEntry[]) {
+  const texts = lawExcerpts(articles, [p.title, ...p.topics].join('\n'));
+  return articles.map((a, i) => ({ ref: sourceRef(a.lawKey, a.label, extra), text: texts[i]! }));
 }

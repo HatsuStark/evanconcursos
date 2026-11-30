@@ -7,6 +7,7 @@ import { costUsd, generateJson } from '../shared/ai/gemini.ts';
 import { Guide, guideJsonSchema, guidePracticeJsonSchema, GuidePractice, guidePrompt, GuideText, guideTextJsonSchema, mergeGuide, sourceRef, trimReview, verifyGuide, type GuideDepth } from '../shared/ai/guide.ts';
 import { findLawRefs, inRanges } from '../shared/legal/refs.ts';
 import { lawByKey } from '../shared/legal/registry.ts';
+import { lawExcerpts } from '../shared/legal/excerpt.ts';
 import { evalAi } from './ai.ts';
 
 const root = new URL('..', import.meta.url);
@@ -32,7 +33,8 @@ for (const s of sessions) {
       [law.urn, Math.min(...r.ranges.map((x) => x.from)), Math.max(...r.ranges.map((x) => x.to))]);
     provided.push(...rows.filter((a) => inRanges(r.ranges, a.num, a.suffix)).slice(0, 25).map((a) => ({ lawKey: r.law, ...a })));
   }
-  const law = provided.map((p) => ({ ref: sourceRef(p.lawKey, p.label), text: p.text.slice(0, 1500) }));
+  const texts = lawExcerpts(provided, [s.title, ...s.topics].join('\n'));
+  const law = provided.map((p, i) => ({ ref: sourceRef(p.lawKey, p.label), text: texts[i]! }));
   const t0 = Date.now();
   const gen = { apiKey, model, temperature: 0.3, ...(process.env.THINK ? { thinkingLevel: process.env.THINK as 'low' | 'medium' | 'high' } : {}) };
   const base = { depth, banca: notice.board, cargo: notice.role_name, subject: s.subject, title: s.title, topics: s.topics, law };

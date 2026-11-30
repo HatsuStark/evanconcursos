@@ -19,6 +19,7 @@ import { normalizeText } from '../../../shared/ai/notice.ts';
 import { isNextPart, partOf } from '../../../shared/domain/parts.ts';
 import { findLawRefs, inRanges, rangesOrFilter, storedLawRefs, type LawRef } from '../../../shared/legal/refs.ts';
 import { lawByKey } from '../../../shared/legal/registry.ts';
+import { lawExcerpts as articleExcerpts } from '../../../shared/legal/excerpt.ts';
 import { QuestClient, type QuestQuestion } from '../../../shared/qbank/client.ts';
 import {
   equalIncidence, EXPLAIN_PROMPT_VERSION, Explanation, explainPrompt, explanationJsonSchema, inTurn, measureIncidence, planPicks,
@@ -105,7 +106,9 @@ Deno.serve(async (req) => {
         if (!norm) continue;
         const { data: arts } = await admin.from('legal_articles').select('label, num, suffix, text').eq('norm_id', norm.id)
           .or(rangesOrFilter(r.ranges)).order('ord').limit(40);
-        for (const a of (arts ?? []).filter((a) => inRanges(r.ranges, a.num, a.suffix)).slice(0, 8)) lei.push({ ref: `${law.short}, art. ${a.label}`, text: a.text.slice(0, 1500) });
+        const picked = (arts ?? []).filter((a) => inRanges(r.ranges, a.num, a.suffix)).slice(0, 8);
+        const texts = articleExcerpts(picked, `${text}\n${sessionTitle}`, 12_000);
+        picked.forEach((a, i) => lei.push({ ref: `${law.short}, art. ${a.label}`, text: texts[i]! }));
       }
       return { lei, refs };
     };
