@@ -44,6 +44,19 @@ export const TutorOutline = z.object({
 });
 export type TutorOutline = z.infer<typeof TutorOutline>;
 
+// Roteiro em duas chamadas: o esqueleto (curto, sai em segundos) já basta para as perguntas, que são pedidas em paralelo
+// com o resto do conceito (explicação, exemplo, mnemônico e esquema). Numa chamada só, o roteiro inteiro levava 30 a 80 s
+// antes de qualquer pergunta começar.
+export const TutorSkeleton = z.object({
+  titulo: z.string(),
+  conceitos: z.array(Conceito.pick({ id: true, nome: true, essencial: true, base: true })).describe('4 a 7 conceitos, do fundamento às diferenças, exceções e aplicações.'),
+});
+export type TutorSkeleton = z.infer<typeof TutorSkeleton>;
+export const TutorDetails = z.object({
+  conceitos: z.array(Conceito.pick({ id: true, explicacao: true, outro_jeito: true, mnemonico: true, esquema: true })).describe('Um item por conceito do roteiro, com o mesmo id.'),
+});
+export type TutorDetails = z.infer<typeof TutorDetails>;
+
 const Questao = z.object({
   id: z.string(),
   etapa: z.enum(['diagnostico', 'construcao', 'reforco', 'aplicacao', 'desafio', 'fixacao', 'final', 'revisao']),
@@ -91,6 +104,8 @@ export type TutorGrade = z.infer<typeof TutorGrade>;
 
 const js = (s: z.ZodType) => z.toJSONSchema(s, { target: 'draft-7' });
 export const tutorOutlineJsonSchema = () => js(TutorOutline);
+export const tutorSkeletonJsonSchema = () => js(TutorSkeleton);
+export const tutorDetailsJsonSchema = () => js(TutorDetails);
 export const tutorQuestionsJsonSchema = () => js(TutorQuestions);
 export const tutorPracticeJsonSchema = () => js(TutorPractice);
 export const tutorVerdictsJsonSchema = () => js(TutorVerdicts);
@@ -126,6 +141,49 @@ ${SOURCE_RULES(p)}
 - Sem markdown.`.replace(/\n{2,}/g, '\n');
 }
 
+// Esqueleto do roteiro: os mesmos critérios de escolha e ordem, só com nome, ideia central e base de cada conceito.
+export function tutorSkeletonPrompt(p: TutorInput) {
+  return `Você é professor especialista em concursos públicos brasileiros e vai ENSINAR o tema por meio de perguntas (aprendizagem ativa), para um candidato que talvez nunca tenha estudado o assunto.
+${context(p)}
+Monte o roteiro pedagógico: os conceitos que o candidato precisa dominar para resolver as questões da prova, na ordem em que devem ser ensinados — fundamento, regras, diferenças importantes, exceções e aplicações práticas. Priorize o que a ${p.banca || 'banca'} mais cobra. Por enquanto, só o nome, a ideia central (essencial) e a base legal de cada conceito.
+Regras:
+- 4 a 7 conceitos, cada um ensinável em 2 ou 3 perguntas. Juntar ideias pequenas é melhor que fragmentar.
+- Cada conceito pode depender só dos anteriores no roteiro (comece pelo que dá base aos outros).
+- Inclua, quando houver, a diferença ou exceção que a banca mais usa como pegadinha.
+${SOURCE_RULES(p)}
+- Sem markdown.`.replace(/\n{2,}/g, '\n');
+}
+
+// Resto de cada conceito do esqueleto, pedido em paralelo com as perguntas.
+export function tutorDetailsPrompt(p: TutorInput, skeleton: OutlineLike) {
+  return `Você é professor especialista em concursos públicos brasileiros e vai ENSINAR o tema por meio de perguntas (aprendizagem ativa), para um candidato que talvez nunca tenha estudado o assunto.
+${context(p)}
+Roteiro da aula (conceitos na ordem de ensino):
+${outlineText(skeleton)}
+Para cada conceito do roteiro (mesmo id), escreva o material de ensino:
+- explicacao é lida antes da primeira pergunta por quem nunca estudou o tema: defina os termos técnicos na primeira vez que aparecem e diga por que a regra existe. Linguagem simples, direta e motivadora, sem enrolação. Fiel à ideia central do roteiro.
+- outro_jeito traz um exemplo concreto aplicado (de preferência um caso parecido com os da prova) ou uma analogia; não repita a explicação com outras palavras.
+- esquema: comparacao quando o conceito se distingue de um instituto vizinho ou tem regra e exceção (lado a lado, o que muda em cada um); passos quando é procedimento, sequência ou fases; nenhum quando um esquema não ajudaria. Células e itens curtos, sem repetir a explicação. Pelo menos metade dos conceitos com esquema.
+- mnemonico: só quando ajuda de verdade a lembrar uma lista, uma ordem ou uma distinção (acrônimo cujas letras batem com os termos, rima ou associação). Nunca force; vazio é melhor que um mnemônico ruim.
+${SOURCE_RULES(p)}
+- Sem markdown.`.replace(/\n{2,}/g, '\n');
+}
+
+// Esqueleto + material de cada conceito. Conceito sem material fica com a ideia central como explicação (a aula
+// continua ensinável); sem material nenhum, null (a aula não começa sem as explicações).
+export function mergeDetails(skeleton: TutorSkeleton, details: TutorDetails | null): TutorOutline | null {
+  const by = new Map((details?.conceitos ?? []).map((d) => [d.id, d]));
+  if (!skeleton.conceitos.some((c) => by.get(c.id)?.explicacao.trim())) return null;
+  const none = { tipo: 'nenhum' as const, titulo: '', colunas: [], linhas: [], itens: [] };
+  return {
+    titulo: skeleton.titulo,
+    conceitos: skeleton.conceitos.map((c) => {
+      const d = by.get(c.id);
+      return { ...c, explicacao: d?.explicacao.trim() || c.essencial, outro_jeito: d?.outro_jeito ?? '', mnemonico: d?.mnemonico ?? '', esquema: d?.esquema ?? none };
+    }),
+  };
+}
+
 const FORMAT_RULES = (p: TutorInput) => `Formatos (escolha o melhor para cada ponto; não precisa usar todos, mas varie):
 - multipla: 4 ou 5 alternativas plausíveis, uma só correta, com "erros" explicando cada errada.
 - certo_errado: afirmação para julgar (ótimo para leis, exceções e conceitos)${/certo/i.test(p.format) ? '; é o formato da banca, use bastante' : ''}.
@@ -152,15 +210,21 @@ ${SOURCE_RULES(p)}
 type OutlineLike = { titulo?: string; conceitos: Pick<TutorConcept, 'id' | 'nome' | 'essencial' | 'base'>[] };
 const outlineText = (o: OutlineLike) => o.conceitos.map((c) => `${c.id} — ${c.nome}: ${c.essencial}${c.base ? ` [${c.base}]` : ''}`).join('\n');
 
-// Perguntas da aula em duas partes, pedidas em paralelo: a primeira (diagnóstico e construção) já permite começar.
-export type TutorPart = 'inicio' | 'pratica';
+// Perguntas da aula em três partes, pedidas em paralelo: a primeira (diagnóstico e construção) já permite começar; o
+// reforço só aparece para quem erra a construção, então pode chegar depois.
+export type TutorPart = 'construcao' | 'reforco' | 'pratica';
+const CONSTRUCAO = (n: number) => `- construcao: 1 pergunta por conceito (${n} no total, ids k1…), na ordem do roteiro, introdutória e progressiva. Com andaime: o enunciado traz um contexto curto (um caso ou uma premissa) que permite raciocinar até a resposta a partir da explicação do conceito e dos anteriores; cobre a ideia central, não detalhes. Prefira certo_errado ou multipla.`;
 export function tutorQuestionsPrompt(p: TutorInput, outline: OutlineLike, part: TutorPart) {
   const n = outline.conceitos.length;
-  const plan = part === 'inicio'
-    ? `Monte agora SÓ estas perguntas (ids d1…, k1…, r1…):
+  const plan = part === 'construcao'
+    ? `Monte agora SÓ estas perguntas (ids d1…, k1…):
 - diagnostico: 3 perguntas (ids d1, d2, d3) sobre os fundamentos dos conceitos mais básicos, para descobrir o que o candidato já sabe. Fechadas (certo_errado ou multipla).
-- construcao: 1 pergunta por conceito (${n} no total, ids k1…), na ordem do roteiro, introdutória e progressiva. Com andaime: o enunciado traz um contexto curto (um caso ou uma premissa) que permite raciocinar até a resposta a partir da explicação do conceito e dos anteriores; cobre a ideia central, não detalhes. Prefira certo_errado ou multipla.
-- reforco: 1 pergunta por conceito (${n} no total, ids r1…), para quem errou a de construção: outro ângulo (outro caso ou o inverso da regra), um pouco mais simples, nunca a mesma pergunta reescrita.`
+${CONSTRUCAO(n)}`
+    : part === 'reforco'
+    ? `As perguntas de construção da aula são assim:
+${CONSTRUCAO(n)}
+Monte agora SÓ as de reforço (ids r1…):
+- reforco: 1 pergunta por conceito (${n} no total, ids r1…, conceito = o id do conceito), para quem errou a de construção: outro ângulo (outro caso ou o inverso da regra), um pouco mais simples e também com andaime.`
     : `Monte agora SÓ estas perguntas (ids a1…, x1…, f1…, z1…):
 - aplicacao: 3 ou 4 perguntas (ids a1…) que exijam interpretar, comparar conceitos, aplicar regras e analisar situações práticas, no estilo da ${p.banca || 'banca'}.
 - fixacao: 1 pergunta por conceito (${n} no total, ids f1…), com formulação diferente das anteriores, para recuperar da memória sem pista: pelo menos metade em curta ou lacuna; o resto em certo_errado.
@@ -284,7 +348,7 @@ export function shuffleOptions(q: Pick<TutorQuestion, 'id' | 'enunciado' | 'alte
 
 // Prepara as perguntas para a tela: corrige o que é só forma (letra no início das alternativas, gabarito em minúscula,
 // "erros" no tamanho certo) e descarta as que têm problema de estrutura, citam artigo fora das fontes ou repetem outra.
-export function cleanQuestions(questions: TutorQuestion[], o: { concepts: TutorConcept[]; provided: ProvidedArticle[]; subject: string; extra?: LawEntry[]; existing?: TutorQuestion[]; idPrefix?: string; shuffle?: boolean }) {
+export function cleanQuestions(questions: TutorQuestion[], o: { concepts: Pick<TutorConcept, 'id'>[]; provided: ProvidedArticle[]; subject: string; extra?: LawEntry[]; existing?: TutorQuestion[]; idPrefix?: string; shuffle?: boolean }) {
   const ids = new Set(o.concepts.map((c) => c.id));
   const kept: TutorQuestion[] = [], dropped: { id: string; motivo: string }[] = [];
   const seen = [...(o.existing ?? [])];
@@ -347,7 +411,7 @@ export function cleanConcepts(concepts: RawConcept[], o: { provided: ProvidedArt
 }
 
 // Exemplo resolvido completo, de um conceito da aula e sem citação fora das fontes; senão, a aula segue sem ele.
-export function cleanExample(e: WorkedExample | null | undefined, o: { concepts: TutorConcept[]; provided: ProvidedArticle[]; subject: string; extra?: LawEntry[] }): WorkedExample | null {
+export function cleanExample(e: WorkedExample | null | undefined, o: { concepts: Pick<TutorConcept, 'id'>[]; provided: ProvidedArticle[]; subject: string; extra?: LawEntry[] }): WorkedExample | null {
   if (!e) return null;
   const passos = e.passos.filter((s) => s.pergunta.trim() && s.resposta.trim()).slice(0, 6);
   if (!e.caso.trim() || !e.conclusao.trim() || passos.length < 2) return null;

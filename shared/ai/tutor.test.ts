@@ -105,3 +105,29 @@ describe('esquema e mnemônico do conceito', () => {
     expect(ok!.esquema?.tipo).toBe('comparacao');
   });
 });
+
+describe('roteiro em duas partes', () => {
+  const sk = { titulo: 'Atos', conceitos: [{ id: 'c1', nome: 'Competência', essencial: 'Quem pode praticar o ato.', base: '' }, { id: 'c2', nome: 'Forma', essencial: 'Como o ato se exterioriza.', base: '' }] };
+  const esquema = { tipo: 'passos' as const, titulo: 'Etapas', colunas: [], linhas: [], itens: ['a', 'b', 'c'] };
+
+  it('junta o material ao esqueleto pelo id; conceito sem material ensina pela ideia central', async () => {
+    const { mergeDetails } = await import('./tutor.ts');
+    const out = mergeDetails(sk, { conceitos: [{ id: 'c2', explicacao: ' Forma é o modo. ', outro_jeito: 'Ex.', mnemonico: '', esquema }] })!;
+    expect(out.conceitos.map((c) => c.explicacao)).toEqual(['Quem pode praticar o ato.', 'Forma é o modo.']);
+    expect(out.conceitos[1]!.esquema).toEqual(esquema);
+    expect(out.conceitos[0]!.esquema.tipo).toBe('nenhum');
+  });
+
+  it('sem material nenhum, a aula não começa', async () => {
+    const { mergeDetails } = await import('./tutor.ts');
+    expect(mergeDetails(sk, null)).toBeNull();
+    expect(mergeDetails(sk, { conceitos: [{ id: 'x9', explicacao: 'outro', outro_jeito: '', mnemonico: '', esquema }] })).toBeNull();
+  });
+
+  it('reforço é pedido à parte, com as regras da construção, e o início não pede reforço', async () => {
+    const { tutorQuestionsPrompt: prompt } = await import('./tutor.ts');
+    const input = { banca: 'VUNESP', cargo: '', subject: 'Direito Administrativo', title: 'Atos', topics: [], law: [], format: '' };
+    expect(prompt(input, sk, 'construcao')).not.toMatch(/ids r1/);
+    expect(prompt(input, sk, 'reforco')).toMatch(/SÓ as de reforço \(ids r1…\)/);
+  });
+});

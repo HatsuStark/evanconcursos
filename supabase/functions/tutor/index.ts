@@ -17,7 +17,7 @@ import { lawKeys, topicKeys } from '../../../shared/ai/guide.ts';
 import {
   applyVerdicts, cleanConcepts, cleanExample, cleanQuestions, TutorPractice, tutorPracticeJsonSchema, lessonUsable, TUTOR_GRADE_VERSION, TUTOR_PROMPT_VERSION, TUTOR_REVIEW_VERSION, tutorCacheKey, TutorGrade, tutorGradeJsonSchema, tutorGradePrompt,
   TUTOR_PICK_VERSION, TutorPicks, tutorPicksJsonSchema, tutorPickPrompt, PICKS_PER_CONCEPT,
-  TutorOutline, tutorOutlineJsonSchema, tutorOutlinePrompt, TutorQuestions, tutorQuestionsJsonSchema, tutorQuestionsPrompt, tutorReviewPrompt, TutorVerdicts, tutorVerdictsJsonSchema, tutorVerifyPrompt,
+  mergeDetails, TutorDetails, tutorDetailsJsonSchema, tutorDetailsPrompt, TutorSkeleton, tutorSkeletonJsonSchema, tutorSkeletonPrompt, TutorQuestions, tutorQuestionsJsonSchema, tutorQuestionsPrompt, tutorReviewPrompt, TutorVerdicts, tutorVerdictsJsonSchema, tutorVerifyPrompt,
   type TutorInput, type TutorPart,
 } from '../../../shared/ai/tutor.ts';
 import { dueConcepts, LETTERS, type Level, type TutorConcept, type TutorLesson, type TutorQuestion, type WorkedExample } from '../../../shared/domain/tutor.ts';
@@ -36,6 +36,7 @@ const STUCK_MS = 4 * 60 * 1000; // geração interrompida: libera nova tentativa
 // início da requisição; estourado, a geração falha normalmente e guarda o roteiro para a próxima tentativa.
 const BUDGET_MS = 135 * 1000;
 const OUTLINE_REUSE_MS = 24 * 60 * 60 * 1000;
+const REVIEW_CHUNK = 3; // conceitos por chamada na revisão espaçada
 const THINKING = 'low' as const;
 // O revisor raciocina mais: é ele quem segura gabarito errado e ambiguidade.
 const VERIFY_THINKING = 'medium' as const;
@@ -88,8 +89,6 @@ function usageAcc() {
   };
 }
 
-// Conferência pelo revisor (IA), com uma nova tentativa. Sem conferência, as perguntas não são servidas. O exemplo
-// resolvido, quando há, é conferido junto (id "ex"); reprovado, a aula segue sem ele.
 // Tempo que resta até o prazo; pouco demais para uma chamada à IA, falha já.
 function remaining(deadline: number) {
   const left = deadline - Date.now();
@@ -97,15 +96,40 @@ function remaining(deadline: number) {
   return left;
 }
 
-async function verify(ai: { model: string; apiKey: string }, acc: ReturnType<typeof usageAcc>, input: TutorInput, qs: TutorQuestion[], example: WorkedExample | null, deadline: number) {
+// Pedido em dobro contra a cauda de latência: a mesma chamada curta ora volta em 7 s, ora em 70 s (medido em 2026-12-01,
+// com o Gemini lento). Sem resposta em `after` ms, sai uma segunda cópia e vale a primeira que chegar; o uso das duas é
+// contado (cada `run` soma o seu). Só para chamadas pequenas (esqueleto, revisor, blocos da revisão), onde a cópia é barata.
+function hedged<T>(run: () => Promise<T>, after: number): Promise<T> {
+  return new Promise((resolve, reject) => {
+    let done = false, live = 0, timer: ReturnType<typeof setTimeout> | undefined;
+    const go = () => {
+      live++;
+      run().then((v) => { if (!done) { done = true; clearTimeout(timer); resolve(v); } }, (e) => { if (--live === 0 && !done) { done = true; clearTimeout(timer); reject(e); } });
+    };
+    go();
+    timer = setTimeout(() => { if (!done) go(); }, after);
+  });
+}
+const HEDGE_SMALL_MS = 15_000, HEDGE_REVIEW_MS = 25_000;
+
+// Raciocínio do revisor. Médio segura mais gabarito errado, mas custava 80 a 100 s por conferência (medido em
+// 2026-12-01; baixo, 7 s com a mesma saída): fica para a prática, que chega com o estudante já estudando, e só com folga.
+// No caminho até a primeira pergunta (diagnóstico, construção, reforço) e na revisão, baixo.
+type Thinking = 'low' | 'medium';
+const practiceThinking = (deadline: number): Thinking => (deadline - Date.now() > 70_000 ? VERIFY_THINKING : 'low');
+
+// Conferência pelo revisor (IA), com uma nova tentativa. Sem conferência, as perguntas não são servidas. O exemplo
+// resolvido, quando há, é conferido junto (id "ex"); reprovado, a aula segue sem ele.
+async function verify(ai: { model: string; apiKey: string }, acc: ReturnType<typeof usageAcc>, input: TutorInput, qs: TutorQuestion[], example: WorkedExample | null, deadline: number, thinking: Thinking = 'low') {
   if (!qs.length) return { qs, example: null };
   let last: unknown;
   for (let i = 0; i < 2; i++) {
     // Segunda tentativa só com folga: sem ela, a falha sai antes do encerramento da função.
     if (i > 0 && deadline - Date.now() < 30_000) break;
     try {
-      const r = await generateJson({ ...ai, schema: TutorVerdicts, jsonSchema: tutorVerdictsJsonSchema(), temperature: 0, thinkingLevel: VERIFY_THINKING, timeoutMs: remaining(deadline), parts: [{ text: tutorVerifyPrompt(input, qs, example) }] });
-      acc.add(r.usage);
+      const prompt = tutorVerifyPrompt(input, qs, example);
+      const r = await hedged(() => generateJson({ ...ai, schema: TutorVerdicts, jsonSchema: tutorVerdictsJsonSchema(), temperature: 0, thinkingLevel: thinking, timeoutMs: remaining(deadline), parts: [{ text: prompt }] })
+        .then((x) => { acc.add(x.usage); return x; }), thinking === 'low' ? HEDGE_SMALL_MS : HEDGE_SMALL_MS * 3);
       const out = applyVerdicts(qs, r.data);
       const rejected = r.data.avaliacoes.filter((a) => !a.aprovada);
       if (rejected.length) console.log('tutor: reprovadas', rejected.map((a) => `${a.id}: ${a.motivo}`).join(' | '));
@@ -127,6 +151,9 @@ async function savedOutline(admin: Admin, key: string) {
   return o && Array.isArray(o.conceitos) && o.conceitos.length >= 2 ? o : null;
 }
 
+// Geração em paralelo, para a primeira pergunta chegar cedo: esqueleto do roteiro (segundos) → ao mesmo tempo o material
+// dos conceitos, diagnóstico e construção, reforço e prática. A aula é gravada quando material e construção estão
+// conferidos; o reforço e a prática entram na mesma aula conforme ficam prontos (a tela acompanha as versões parciais).
 async function generate(admin: Admin, ownerId: string, jobId: string, ctx: Ctx, deadline: number) {
   const ai = aiFor('tutor'), started = Date.now(), acc = usageAcc();
   const { input, key } = ctx;
@@ -145,32 +172,49 @@ async function generate(admin: Admin, ownerId: string, jobId: string, ctx: Ctx, 
   let roteiro: Pick<TutorLesson, 'titulo' | 'conceitos'> | null = null;
   try {
     roteiro = await savedOutline(admin, key);
-    if (!roteiro) {
-      const outline = await ask(TutorOutline, tutorOutlineJsonSchema(), tutorOutlinePrompt(input));
-      const conceitos = cleanConcepts(outline.conceitos, clean).slice(0, 8);
-      if (conceitos.length < 2) throw new Error('Roteiro sem conceitos suficientes.');
-      roteiro = { titulo: outline.titulo, conceitos };
+    let skeleton: TutorSkeleton, full: Promise<Pick<TutorLesson, 'titulo' | 'conceitos'>>;
+    if (roteiro) {
+      skeleton = roteiro;
+      full = Promise.resolve(roteiro);
+    } else {
+      const sk = await hedged(() => ask(TutorSkeleton, tutorSkeletonJsonSchema(), tutorSkeletonPrompt(input)), HEDGE_SMALL_MS);
+      const seen = new Set<string>();
+      const sk2: TutorSkeleton = { titulo: sk.titulo, conceitos: sk.conceitos.filter((c) => c.id && c.nome.trim() && !seen.has(c.id) && seen.add(c.id)).slice(0, 8) };
+      if (sk2.conceitos.length < 2) throw new Error('Roteiro sem conceitos suficientes.');
+      skeleton = sk2;
+      full = ask(TutorDetails, tutorDetailsJsonSchema(), tutorDetailsPrompt(input, sk2)).catch((e) => { console.error('tutor material:', e); return null; }).then((d) => {
+        const merged = mergeDetails(sk2, d);
+        if (!merged) throw new Error('Roteiro sem explicações.');
+        const conceitos = cleanConcepts(merged.conceitos, clean);
+        if (conceitos.length < 2) throw new Error('Roteiro sem conceitos suficientes.');
+        return (roteiro = { titulo: merged.titulo, conceitos });
+      });
     }
-    const plan = roteiro, { conceitos } = plan;
-    const part = async (p: TutorPart) => {
+    const ids = skeleton.conceitos;
+    const part = async (p: TutorPart, thinking: () => Thinking) => {
       const r: { questoes: unknown[]; exemplo?: WorkedExample } = p === 'pratica'
-        ? await ask(TutorPractice, tutorPracticeJsonSchema(), tutorQuestionsPrompt(input, plan, p))
-        : await ask(TutorQuestions, tutorQuestionsJsonSchema(), tutorQuestionsPrompt(input, plan, p));
-      const { kept, dropped } = cleanQuestions(r.questoes as TutorQuestion[], { ...clean, concepts: conceitos });
+        ? await ask(TutorPractice, tutorPracticeJsonSchema(), tutorQuestionsPrompt(input, skeleton, p))
+        : await ask(TutorQuestions, tutorQuestionsJsonSchema(), tutorQuestionsPrompt(input, skeleton, p));
+      const { kept, dropped } = cleanQuestions(r.questoes as TutorQuestion[], { ...clean, concepts: ids });
       if (dropped.length) console.log(`tutor ${p}: descartadas`, dropped.map((d) => `${d.id}: ${d.motivo}`).join(' | '));
-      return await verify(ai, acc, input, kept, cleanExample(r.exemplo, { ...clean, concepts: conceitos }), deadline);
+      return await verify(ai, acc, input, kept, cleanExample(r.exemplo, { ...clean, concepts: ids }), deadline, thinking());
     };
-    // Diagnóstico e construção primeiro: gravados assim que conferidos, o estudante já começa.
-    const pratica = part('pratica');
-    pratica.catch(() => {}); // tratada no await abaixo
-    const inicio = (await part('inicio')).qs;
-    const first: TutorLesson = { ...plan, questoes: inicio, parcial: true };
-    if (!lessonUsable(first)) throw new Error('Perguntas de construção insuficientes depois da conferência.');
-    await save(first);
+    const reforco = part('reforco', () => 'low'), pratica = part('pratica', () => practiceThinking(deadline));
+    reforco.catch(() => {}); pratica.catch(() => {}); // tratadas nos awaits abaixo
+    const [plan, inicio] = await Promise.all([full, part('construcao', () => 'low')]);
+    let questoes = inicio.qs;
+    if (!lessonUsable({ conceitos: plan.conceitos, questoes })) throw new Error('Perguntas de construção insuficientes depois da conferência.');
+    await save({ ...plan, questoes, parcial: true });
+    // Reforço é opcional (só aparece para quem erra a construção): falhou, a aula segue sem ele.
+    // Sem embaralhar de novo: as alternativas já gravadas podem estar na tela.
+    const rf = await reforco.catch((e) => { console.error('tutor reforço:', e); return null; });
+    if (rf?.qs.length) {
+      questoes = cleanQuestions([...questoes, ...rf.qs], { ...clean, concepts: plan.conceitos, shuffle: false }).kept;
+      await save({ ...plan, questoes, parcial: true });
+    }
     const { qs: rest, example } = await pratica;
-    // Repetidas entre as duas partes: fica a primeira (as do início já podem estar na tela).
-    // Sem embaralhar de novo: as alternativas das perguntas do início já podem estar na tela.
-    const all = cleanQuestions([...inicio, ...rest], { ...clean, concepts: conceitos, shuffle: false }).kept;
+    // Repetidas entre as partes: fica a primeira (as do início já podem estar na tela).
+    const all = cleanQuestions([...questoes, ...rest], { ...clean, concepts: plan.conceitos, shuffle: false }).kept;
     await save({ ...plan, questoes: all, exemplo: example });
     await admin.from('ai_jobs').update({ status: 'succeeded', finished_at: new Date().toISOString(), result: { questions: all.length } }).eq('id', jobId);
     await logUsage(admin, { ownerId, jobId, operation: 'tutor_lesson', model: ai.model, promptVersion: TUTOR_PROMPT_VERSION, usage: acc.get(), latencyMs: Date.now() - started, status: 'ok' });
@@ -241,15 +285,26 @@ async function review(auth: Auth, admin: Admin, planId: string) {
   const concepts: TutorConcept[] = due.map((c, i) => ({ id: ids[i]!, nome: c.name, essencial: c.essence, explicacao: c.essence, outro_jeito: '', base: c.base }));
   const ai = aiFor('tutor'), started = Date.now(), acc = usageAcc();
   const input: TutorInput = { banca: due[0]!.context?.banca ?? '', cargo: '', subject, title: 'Revisão espaçada', topics: [], law: sources?.law ?? [], format: '' };
-  try {
-    const r = await generateJson({ ...ai, schema: TutorQuestions, jsonSchema: tutorQuestionsJsonSchema(), temperature: 0.5, thinkingLevel: THINKING,
-      parts: [{ text: tutorReviewPrompt(due.map((c, i) => ({ id: ids[i]!, nome: c.name, essencial: c.essence, base: c.base, subject: c.context?.subject ?? '', banca: c.context?.banca ?? '', recent: c.recent ?? [], level: c.level })), input.law) }] });
-    acc.add(r.usage);
-    const recent = due.flatMap((c, i) => (c.recent ?? []).map((enunciado, j) => ({ id: `old${i}-${j}`, enunciado }) as TutorQuestion));
+  const deadline = started + BUDGET_MS;
+  // Em blocos de até REVIEW_CHUNK conceitos, pedidos e conferidos em paralelo: a espera é a do bloco mais lento, não a
+  // de todos em série (8 conceitos numa chamada só passavam de 1 minuto). Bloco que falha só tira os conceitos dele.
+  const chunk = async (from: number) => {
+    const part = due.slice(from, from + REVIEW_CHUNK), partIds = ids.slice(from, from + REVIEW_CHUNK);
+    const prompt = tutorReviewPrompt(part.map((c, i) => ({ id: partIds[i]!, nome: c.name, essencial: c.essence, base: c.base, subject: c.context?.subject ?? '', banca: c.context?.banca ?? '', recent: c.recent ?? [], level: c.level })), input.law);
+    const r = await hedged(() => generateJson({ ...ai, schema: TutorQuestions, jsonSchema: tutorQuestionsJsonSchema(), temperature: 0.5, thinkingLevel: THINKING, timeoutMs: remaining(deadline), parts: [{ text: prompt }] })
+      .then((x) => { acc.add(x.usage); return x; }, (e) => { if (e instanceof GeminiError) acc.add(e.usage); throw e; }), HEDGE_REVIEW_MS);
+    const recent = part.flatMap((c, i) => (c.recent ?? []).map((enunciado, j) => ({ id: `old${from + i}-${j}`, enunciado }) as TutorQuestion));
     const { kept } = cleanQuestions((r.data.questoes as TutorQuestion[]).map((q) => ({ ...q, etapa: 'revisao' as const })), { concepts, provided: sources?.articles ?? [], subject, extra: sources?.extra ?? [], existing: recent });
     // Uma por conceito: a primeira que passou.
-    const one = ids.flatMap((id) => kept.filter((q) => q.conceito === id).slice(0, 1));
-    const verified = (await verify(ai, acc, input, one, null, started + BUDGET_MS)).qs;
+    const one = partIds.flatMap((id) => kept.filter((q) => q.conceito === id).slice(0, 1));
+    return (await verify(ai, acc, input, one, null, deadline)).qs;
+  };
+  try {
+    const results = await Promise.allSettled(Array.from({ length: Math.ceil(due.length / REVIEW_CHUNK) }, (_, k) => chunk(k * REVIEW_CHUNK)));
+    const failed = results.filter((x): x is PromiseRejectedResult => x.status === 'rejected');
+    if (failed.length === results.length) throw failed[0]!.reason;
+    for (const f of failed) console.error('tutor revisão (bloco):', f.reason);
+    const verified = results.flatMap((x) => (x.status === 'fulfilled' ? x.value : []));
     await logUsage(admin, { ownerId: auth.user.id, operation: 'tutor_review', model: ai.model, promptVersion: TUTOR_REVIEW_VERSION, usage: acc.get(), latencyMs: Date.now() - started, status: 'ok' });
     const keyOf = new Map(ids.map((id, i) => [id, due[i]!.concept_key]));
     return json(200, {
