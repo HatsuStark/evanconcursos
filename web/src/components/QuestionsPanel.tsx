@@ -18,7 +18,8 @@ import { QuestionBody } from './QuestionBody.tsx';
 
 // De onde vêm as questões: tarefa do cronograma, busca livre, uma questão pelo ID, revisão do caderno de erros ou uma
 // lista já escolhida para a tarefa (as questões reais de um conceito da Aula guiada: contam na meta como as da tarefa).
-export type Source = { kind: 'task'; taskId: string; planId: string } | { kind: 'free'; filters: FreeFilters } | { kind: 'id'; qid: string } | { kind: 'review' }
+// mixed: questões da semana na revisão semanal (temas já estudados, misturados; cada questão conta para o tema dela).
+export type Source = { kind: 'task'; taskId: string; planId: string; mixed?: boolean } | { kind: 'free'; filters: FreeFilters } | { kind: 'id'; qid: string } | { kind: 'review' }
   | { kind: 'list'; taskId: string; planId: string; questions: Question[] };
 const taskOf = (s: Source) => (s.kind === 'task' || s.kind === 'list' ? s : null);
 
@@ -34,6 +35,7 @@ const REASON: Record<string, string> = {
   'id-inexistente': 'Nenhuma questão com esse ID. Confira o número e tente de novo.',
   'id-indisponivel': 'Essa questão existe, mas foi anulada ou não tem gabarito, então não dá para resolvê-la aqui.',
   lista: 'Você resolveu as questões escolhidas para este ponto.',
+  'sem-temas': 'Ainda não há tema de teoria concluído neste concurso para misturar. Conclua uma sessão de estudo e volte aqui.',
 };
 
 type Tab = 'explicacao' | 'mnemonico' | 'anotacoes' | 'comentarios';
@@ -45,6 +47,19 @@ interface QState {
   hints: { steps: HintStep[]; total: number } | null;
 }
 const blank = (): QState => ({ chosen: null, struck: [], result: null, explanation: null, mnemonic: undefined, tab: null, hints: null });
+
+// Questões da semana: o tema da última questão não repete no sorteio. Tema sorteado sem questão (banco esgotado) sai do
+// sorteio e tenta outro, até 3 vezes; nada nelas, fim.
+const MIXED_TRIES = 3;
+async function nextMixed(taskId: string, count: number, queue: Question[]) {
+  const dry: string[] = [];
+  const last = queue[queue.length - 1]?.fromSession;
+  for (let i = 0; ; i++) {
+    const r = await nextQuestions(taskId, count, queue.map((q) => q.qid), count, { avoid: [...(last ? [last] : []), ...dry] });
+    if (r.questions.length || r.reason === 'sem-temas' || r.reason === 'demorou' || !r.from || i + 1 >= MIXED_TRIES) return r;
+    dry.push(r.from);
+  }
+}
 
 const PAGE_SIZES = [1, 5, 10];
 const PAGE_KEY = 'questions-per-page';
@@ -84,8 +99,9 @@ export function QuestionsPanel({ source, goal = 0, answered = 0, paged = false }
       // Tarefa do cronograma: uma questão por vez (as do aquecimento vêm todas no começo). Enquanto o estudante responde
       // uma, chega só a seguinte: questão que ele não vai abrir não gasta créditos.
       // A primeira pode já ter sido adiantada pela tela de estudo.
-      const pre = source.kind === 'task' && !queueRef.current.length ? takePrefetched(source.taskId) : null;
-      const r = source.kind === 'task' ? (pre && await pre.catch(() => null)) || await nextQuestions(source.taskId, initial ? 1 : Math.min(2, Math.max(1, needRef.current)), queueRef.current.map((q) => q.qid), 5)
+      const pre = source.kind === 'task' && !source.mixed && !queueRef.current.length ? takePrefetched(source.taskId) : null;
+      const r = source.kind === 'task' && source.mixed ? await nextMixed(source.taskId, initial ? 1 : Math.min(2, Math.max(1, needRef.current)), queueRef.current)
+        : source.kind === 'task' ? (pre && await pre.catch(() => null)) || await nextQuestions(source.taskId, initial ? 1 : Math.min(2, Math.max(1, needRef.current)), queueRef.current.map((q) => q.qid), 5)
         : source.kind === 'free' ? await searchFree(source.filters, Math.max(sizeRef.current, 5), queueRef.current.map((q) => q.qid))
         : source.kind === 'list' ? { questions: source.questions, reason: 'lista' as string | null }
         : source.kind === 'id' ? await questionById(source.qid)
@@ -206,12 +222,12 @@ function QuestionCard({ q, number, st, source, single, isLast, onPatch, onPrev, 
     if (!st.chosen || st.result) return;
     setBusy('answer'); setError('');
     try {
-      const r = await answerQuestion(taskId, q.qid, st.chosen, source.kind === 'review' ? 'review' : taskOf(source) ? 'plan' : 'free', q.warmupOf);
+      const r = await answerQuestion(taskId, q.qid, st.chosen, source.kind === 'review' ? 'review' : taskOf(source) ? 'plan' : 'free', q.warmupOf ?? q.fromSession);
       patch({ result: r, tab: 'explicacao' });
       // Na tarefa, a resposta entra direto nos dados da tela (meta e placar), sem buscar tudo de novo a cada questão.
       const cached = taskId ? qc.getQueryData<StudyData>(['study', taskId]) : undefined;
       if (taskId && cached) {
-        const attempt: Attempt = { id: `local-${q.qid}-${Date.now()}`, task_id: taskId, session_id: q.warmupOf ?? cached.task.session_id, qid: q.qid, assunto: q.assunto, correct: r.correct, created_at: new Date().toISOString() };
+        const attempt: Attempt = { id: `local-${q.qid}-${Date.now()}`, task_id: taskId, session_id: q.warmupOf ?? q.fromSession ?? cached.task.session_id, qid: q.qid, assunto: q.assunto, correct: r.correct, created_at: new Date().toISOString() };
         qc.setQueryData<StudyData>(['study', taskId], { ...cached, attempts: [attempt, ...cached.attempts] });
       } else void qc.invalidateQueries({ queryKey: ['study'] });
       void qc.invalidateQueries({ queryKey: ['study-activity'] });

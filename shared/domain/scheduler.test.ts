@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  apportion, apportionWithFloors, generateSchedule, horizonShares, interleave, splitDay, splitTopics, subjectDemand, theoryGoal, topicKeyword, WEAK_MARK,
+  apportion, apportionWithFloors, generateSchedule, horizonShares, interleave, practiceGoal, PRACTICE_GOAL, PRACTICE_MINUTES, splitDay, splitTopics, subjectDemand, theoryGoal, topicKeyword, WEAK_MARK,
   type Block, type ScheduleConfig, type ScheduleInput, type Week,
 } from './scheduler.ts';
 
@@ -76,7 +76,8 @@ describe('generateSchedule', () => {
     expect(days.every((d, i) => i % 7 !== 6 || d.hours === 0)).toBe(true);
   });
   it('dia com 2 ou 3 blocos de matérias diferentes, que somam as horas do dia', () => {
-    const normal = studyDays.filter((d) => !d.light);
+    // O dia da revisão semanal pode ser todo dela (com as questões da semana).
+    const normal = studyDays.filter((d) => !d.light && !(d.blocks.length === 1 && d.blocks[0]!.kind === 'weekly_review'));
     expect(normal.every((d) => d.blocks.length >= 2)).toBe(true);
     for (const d of studyDays) {
       const subjects = d.blocks.filter((b) => b.kind !== 'lei_seca').map((b) => b.subject);
@@ -176,5 +177,42 @@ describe('generateSchedule', () => {
     expect(() => generateSchedule({ ...plan, examDate: '' }, cfg)).toThrow(/data da prova/);
     expect(() => generateSchedule({ ...plan, examDate: '2026-11-06' }, cfg)).toThrow(/Pouco tempo/);
     expect(() => generateSchedule(plan, { ...cfg, hours: [0, 0, 0, 0, 0, 0, 0] })).toThrow(/horas/);
+  });
+});
+
+describe('questões da semana na revisão semanal', () => {
+  const plan: ScheduleInput = {
+    startDate: '2026-11-04', examDate: '2027-05-16',
+    subjects: [{ name: 'Direito Penal', core: true }, { name: 'Processo Penal', core: true }, { name: 'Português', core: false }],
+  };
+  const cfg = (topicCount: number): ScheduleConfig => ({
+    hours: [2, 2, 2, 2, 2, 4, 0], weeklyReview: true,
+    subjects: Object.fromEntries(plan.subjects.map((s) => [s.name, { weight: 3, level: 1, topics: [], topicCount }])),
+  });
+  const reviews = (topicCount: number, input = plan) => generateSchedule(input, cfg(topicCount)).weeks.flatMap((w) => w.days)
+    .flatMap((d) => d.blocks.filter((b) => b.kind === 'weekly_review').map((b) => ({ b, final: d.blocks.some((x) => x.kind === 'pente_fino' || x.kind === 'final_review') })));
+
+  it('meta pelo tempo da tarefa: o que passa da parte da revisão, até 30', () => {
+    expect(practiceGoal(180)).toBe(PRACTICE_GOAL);
+    expect(practiceGoal(120)).toBe(23);
+    expect(practiceGoal(60)).toBe(5);
+    expect(practiceGoal(45)).toBe(0);
+  });
+  it('com folga, o bloco da revisão ganha 1h30 e a meta de 30 questões, fora da reta final', () => {
+    const list = reviews(8);
+    expect(list.length).toBeGreaterThan(0);
+    for (const { b, final } of list) {
+      if (final) { expect(b.goal).toBe(0); continue; }
+      // Dia de 2 h fica todo para a revisão, com meta menor; nos maiores, 1h30 a mais e 30 questões.
+      expect(b.goal).toBe(practiceGoal(b.minutes));
+      if (b.minutes >= PRACTICE_MINUTES + 90) expect(b.goal).toBe(PRACTICE_GOAL);
+      expect(b.goal).toBeGreaterThan(0);
+    }
+  });
+  it('sem folga (a teoria não cobriria o edital), a revisão fica como era, sem questões', () => {
+    const short = { ...plan, examDate: '2027-01-31' };
+    const list = reviews(200, short);
+    expect(list.length).toBeGreaterThan(0);
+    for (const { b } of list) { expect(b.goal).toBe(0); expect(b.minutes).toBeLessThanOrEqual(90); }
   });
 });

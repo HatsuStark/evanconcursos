@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { CheckCircle2, ChevronRight, Layers, Play, RotateCcw, SkipForward } from 'lucide-react';
+import { CheckCircle2, ChevronRight, Layers, Lightbulb, Play, RotateCcw, Shuffle, SkipForward } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { allReviewCards, type ReviewSheet } from '../../../shared/domain/review-cards.ts';
@@ -9,6 +9,7 @@ import { fetchTrueFalse } from '../lib/reviewCards.ts';
 import { SchemeSort, TrueFalseDrill } from './ReviewDrills.tsx';
 import { wholeThemeTitle } from '../../../shared/domain/parts.ts';
 import { ymd } from '../../../shared/domain/dates.ts';
+import { PRACTICE_MIN_PER_QUESTION } from '../../../shared/domain/scheduler.ts';
 import { useDueCounts } from '../lib/practice.ts';
 import { toggleTaskDone, type SubjectRow } from '../lib/plans.ts';
 import { nextQuestions, type Question } from '../lib/questions.ts';
@@ -24,7 +25,9 @@ import { AudioReview } from './AudioReview.tsx';
 const ERROR_BATCH = 10, MAX_BATCHES = 8; // até 80 erros vencidos por sessão
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
-interface WeeklyTask { id: string; plan_id: string; minutes: number; done_at: string | null }
+// goal_questions: meta das questões da semana (etapa depois dos temas); o resto do tempo é da revisão.
+interface WeeklyTask { id: string; plan_id: string; minutes: number; goal_questions: number; done_at: string | null }
+const reviewBudget = (t: WeeklyTask) => t.minutes - t.goal_questions * PRACTICE_MIN_PER_QUESTION;
 
 // Foto da sessão no momento em que abre: temas vencidos, erros vencidos (do cache, sem créditos) e a sessão de estudo em
 // que cada erro aconteceu, para ligá-lo ao tema. Refeita a cada abertura: o que já foi revisado não volta.
@@ -47,15 +50,16 @@ async function loadSession(task: WeeklyTask) {
     for (const a of (att ?? []) as { qid: string; session_id: string }[]) if (!sessionOf.has(a.qid)) sessionOf.set(a.qid, a.session_id);
   }
   const themes = (rows ?? []) as unknown as TheoryReview[];
-  const queue = buildWeeklyQueue(themes, questions.map((q) => ({ qid: q.qid, session_id: sessionOf.get(q.qid) ?? null })), task.minutes, today);
+  const queue = buildWeeklyQueue(themes, questions.map((q) => ({ qid: q.qid, session_id: sessionOf.get(q.qid) ?? null })), reviewBudget(task), today);
   return { queue, byQid: new Map(questions.map((q) => [q.qid, q])) };
 }
 
-type Phase = { at: 'intro' } | { at: 'theme'; i: number; part: 'cards' | 'errors' } | { at: 'closing' };
+type Phase = { at: 'intro' } | { at: 'theme'; i: number; part: 'cards' | 'errors' } | { at: 'practice' } | { at: 'closing' };
 
-// Revisão da semana guiada: um tema por vez (cartões da revisão curta, depois os erros dele), e no fim os erros soltos,
-// os conceitos da Aula guiada e os mnemônicos. Tudo por toque: nada para digitar.
-export function WeeklySession({ task, subjects }: { task: WeeklyTask; subjects: SubjectRow[] }) {
+// Revisão da semana guiada: um tema por vez (cartões da revisão curta, depois os erros dele), as questões da semana
+// (inéditas, dos temas já estudados, misturadas, sem tempo e com dicas) e no fim os erros soltos, os conceitos da Aula
+// guiada e os mnemônicos. Tudo por toque: nada para digitar. practiced: questões da semana já respondidas.
+export function WeeklySession({ task, subjects, practiced }: { task: WeeklyTask; subjects: SubjectRow[]; practiced: number }) {
   const qc = useQueryClient();
   const navigate = useNavigate();
   const session = useQuery({ queryKey: ['weekly-session', task.id], queryFn: () => loadSession(task), staleTime: Infinity, refetchOnMount: 'always', refetchOnWindowFocus: false });
@@ -73,7 +77,10 @@ export function WeeklySession({ task, subjects }: { task: WeeklyTask; subjects: 
   const n = steps.length;
   const subjectName = (id: string | null) => subjects.find((s) => s.id === id)?.name ?? '';
   const pick = (qids: string[]) => qids.map((q) => byQid.get(q)).filter((q): q is Question => !!q);
-  const after = (i: number): Phase => (i + 1 < n ? { at: 'theme', i: i + 1, part: 'cards' } : { at: 'closing' });
+  const practice = task.goal_questions > 0;
+  const tail: Phase = practice ? { at: 'practice' } : { at: 'closing' };
+  const after = (i: number): Phase => (i + 1 < n ? { at: 'theme', i: i + 1, part: 'cards' } : tail);
+  const nextName = (i: number) => (i + 1 < n ? 'Próximo tema' : practice ? 'Questões da semana' : 'Fechamento');
 
   async function finish() {
     setBusy(true);
@@ -81,7 +88,7 @@ export function WeeklySession({ task, subjects }: { task: WeeklyTask; subjects: 
   }
 
   if (phase.at === 'intro') {
-    const empty = !n && !loose.length && !concepts && !cards;
+    const empty = !n && !loose.length && !concepts && !cards && !practice;
     return (
       <div className="grid" style={{ gap: 12 }}>
       <div ref={top} className="glass card grid" style={{ gap: 14 }}>
@@ -89,9 +96,9 @@ export function WeeklySession({ task, subjects }: { task: WeeklyTask; subjects: 
           <RotateCcw size={22} style={{ color: 'var(--lime)' }} />
           <div style={{ flex: 1, minWidth: 200 }}>
             <strong>Revisão da semana</strong>
-            <div className="muted small">{empty ? 'Nada vencido para revisar nesta semana.' : `${[n && plural(n, 'tema', 'temas'), (loose.length + steps.reduce((a, s) => a + s.errors.length, 0)) && plural(loose.length + steps.reduce((a, s) => a + s.errors.length, 0), 'erro', 'erros')].filter(Boolean).join(' · ')} · cerca de ${queue.minutes} min`}</div>
+            <div className="muted small">{empty ? 'Nada vencido para revisar nesta semana.' : [n && plural(n, 'tema', 'temas'), (loose.length + steps.reduce((a, s) => a + s.errors.length, 0)) && plural(loose.length + steps.reduce((a, s) => a + s.errors.length, 0), 'erro', 'erros'), (n || loose.length) && `cerca de ${queue.minutes} min`, practice && `${task.goal_questions} questões da semana`].filter(Boolean).join(' · ')}</div>
           </div>
-          {!empty && <button className="btn" onClick={() => setPhase(n ? { at: 'theme', i: 0, part: 'cards' } : { at: 'closing' })}><Play size={16} /> Começar</button>}
+          {!empty && <button className="btn" onClick={() => setPhase(n ? { at: 'theme', i: 0, part: 'cards' } : tail)}><Play size={16} /> Começar</button>}
           {empty && !task.done_at && <button className="btn" disabled={busy} onClick={finish}><CheckCircle2 size={16} /> Concluir</button>}
         </div>
         {!!n && (
@@ -105,7 +112,7 @@ export function WeeklySession({ task, subjects }: { task: WeeklyTask; subjects: 
           </ol>
         )}
         <p className="muted small" style={{ margin: 0 }}>
-          Para cada tema: cartões da revisão curta e, em seguida, as questões que você errou nele. No fim, os outros erros{concepts ? ', os conceitos da Aula guiada' : ''}{cards ? ' e os mnemônicos' : ''}.
+          Para cada tema: cartões da revisão curta e, em seguida, as questões que você errou nele.{practice ? ` Depois, ${task.goal_questions} questões inéditas misturando os temas desta semana com os que você já estudou, sem tempo e com dicas.` : ''} No fim, os outros erros{concepts ? ', os conceitos da Aula guiada' : ''}{cards ? ' e os mnemônicos' : ''}.
           {queue.deferredThemes + queue.deferredErrors > 0 && ` Para caber no tempo do bloco, ${[queue.deferredThemes && plural(queue.deferredThemes, 'tema', 'temas'), queue.deferredErrors && plural(queue.deferredErrors, 'erro', 'erros')].filter(Boolean).join(' e ')} ficam para a próxima semana.`}
         </p>
       </div>
@@ -116,7 +123,7 @@ export function WeeklySession({ task, subjects }: { task: WeeklyTask; subjects: 
 
   if (phase.at === 'theme') {
     const step = steps[phase.i]!, errs = pick(step.errors);
-    const nextLabel = errs.length ? `Erros deste tema (${errs.length})` : phase.i + 1 < n ? 'Próximo tema' : 'Fechamento';
+    const nextLabel = errs.length ? `Erros deste tema (${errs.length})` : nextName(phase.i);
     const goNext = () => setPhase(errs.length ? { at: 'theme', i: phase.i, part: 'errors' } : after(phase.i));
     return (
       <div ref={top} className="grid" style={{ gap: 12 }}>
@@ -134,9 +141,29 @@ export function WeeklySession({ task, subjects }: { task: WeeklyTask; subjects: 
           : (
             <>
               <QuestionsPanel key={`e-${step.theme.id}`} source={{ kind: 'list', taskId: task.id, planId: task.plan_id, questions: errs }} />
-              <button className="btn" style={{ justifySelf: 'start' }} onClick={() => setPhase(after(phase.i))}>{phase.i + 1 < n ? 'Próximo tema' : 'Fechamento'} <ChevronRight size={16} /></button>
+              <button className="btn" style={{ justifySelf: 'start' }} onClick={() => setPhase(after(phase.i))}>{nextName(phase.i)} <ChevronRight size={16} /></button>
             </>
           )}
+      </div>
+    );
+  }
+
+  if (phase.at === 'practice') {
+    const done = practiced >= task.goal_questions;
+    return (
+      <div ref={top} className="grid" style={{ gap: 12 }}>
+        <div className="glass card weekly-head">
+          <Shuffle size={20} style={{ color: 'var(--lime)' }} />
+          <div style={{ flex: 1, minWidth: 200 }}>
+            <div className="faint small">Questões da semana · {Math.min(practiced, task.goal_questions)} de {task.goal_questions}</div>
+            <strong>Temas da semana e outros já estudados, misturados</strong>
+            <div className="muted small">Sem tempo. Se travar, abra uma dica <Lightbulb size={13} style={{ verticalAlign: '-2px' }} /> antes de responder: acerto com dica volta na revisão.</div>
+          </div>
+          <button className="btn ghost sm" onClick={() => setPhase({ at: 'closing' })}>{done ? 'Fechamento' : 'Pular para o fechamento'} <ChevronRight size={15} /></button>
+          <div className="bar" style={{ flexBasis: '100%' }}><span style={{ width: `${Math.min(100, (practiced / task.goal_questions) * 100)}%`, background: 'var(--lime)' }} /></div>
+        </div>
+        <QuestionsPanel source={{ kind: 'task', taskId: task.id, planId: task.plan_id, mixed: true }} goal={task.goal_questions} answered={practiced} />
+        {done && <button className="btn" style={{ justifySelf: 'start' }} onClick={() => setPhase({ at: 'closing' })}>Fechamento <ChevronRight size={16} /></button>}
       </div>
     );
   }

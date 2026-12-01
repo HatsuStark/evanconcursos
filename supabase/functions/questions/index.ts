@@ -17,6 +17,7 @@ import { ownLaws } from '../_shared/legal.ts';
 import { prunedAssuntos, rejectedIds, RELEVANCE_PROMPT_VERSION, RelevanceVerdicts, relevanceJsonSchema, relevancePrompt } from '../../../shared/qbank/relevance.ts';
 import { normalizeText } from '../../../shared/ai/notice.ts';
 import { isNextPart, partOf } from '../../../shared/domain/parts.ts';
+import { pickPracticeTheme } from '../../../shared/domain/weekly-practice.ts';
 import { findLawRefs, inRanges, rangesOrFilter, storedLawRefs, type LawRef } from '../../../shared/legal/refs.ts';
 import { lawByKey } from '../../../shared/legal/registry.ts';
 import { lawExcerpts as articleExcerpts } from '../../../shared/legal/excerpt.ts';
@@ -75,6 +76,38 @@ Deno.serve(async (req) => {
       ? await auth.client.from('tasks').select('id, plan_id, subject_id, session_id, kind').eq('id', String(body.taskId)).maybeSingle()
       : { data: null };
     if (body.taskId && !task) return json(404, { error: 'Tarefa não encontrada.' });
+    // Questões da semana (etapa da revisão semanal, `mode: 'mixed'`): cada pedido sorteia um tema já estudado (os da semana
+    // primeiro, o mais fraco pesa mais; pickPracticeTheme) e segue a busca normal da sessão dele. A questão volta marcada com
+    // o tema (fromSession): a resposta conta para ele. `avoid`: o tema da questão anterior e os que não renderam questão.
+    const mixed = body.action === 'next' && task?.kind === 'weekly_review' && body.mode === 'mixed';
+    let practiceFrom: string | null = null;
+    if (mixed && task) {
+      const { data: doneRows } = await auth.client.from('tasks').select('done_at, session:study_sessions(id, source_session_id, subject_id)')
+        .eq('plan_id', task.plan_id).eq('kind', 'theory').not('done_at', 'is', null).not('session_id', 'is', null).limit(3000);
+      // O aprofundamento conta para o tema de origem.
+      const themes = new Map<string, { subjectId: string; doneAt: string; attempts: number; correct: number }>(), baseOf = new Map<string, string>();
+      for (const r of (doneRows ?? []) as unknown as { done_at: string; session: { id: string; source_session_id: string | null; subject_id: string } | null }[]) {
+        if (!r.session) continue;
+        const base = r.session.source_session_id ?? r.session.id;
+        baseOf.set(r.session.id, base);
+        const t = themes.get(base);
+        if (!t) themes.set(base, { subjectId: r.session.subject_id, doneAt: r.done_at, attempts: 0, correct: 0 });
+        else if (r.done_at > t.doneAt) t.doneAt = r.done_at;
+      }
+      if (!themes.size) return json(200, { questions: [], reason: 'sem-temas' });
+      const { data: tries } = await admin.from('question_attempts').select('session_id, correct').eq('owner_id', auth.user.id).eq('plan_id', task.plan_id)
+        .not('session_id', 'is', null).order('created_at', { ascending: false }).limit(10000);
+      for (const a of tries ?? []) {
+        const t = themes.get(baseOf.get(a.session_id as string) ?? (a.session_id as string));
+        if (t) { t.attempts++; if (a.correct) t.correct++; }
+      }
+      const avoid = Array.isArray(body.avoid) ? (body.avoid as unknown[]).map(String).slice(0, 50) : [];
+      practiceFrom = pickPracticeTheme([...themes].map(([id, t]) => ({ id, ...t })), Date.now(), avoid)!;
+      // A busca segue como se a tarefa fosse a do tema sorteado (a matéria é lida logo abaixo).
+      Object.assign(task, { session_id: practiceFrom, subject_id: themes.get(practiceFrom)!.subjectId });
+      mark('tema-da-semana');
+    }
+
     const { data: subject } = task?.subject_id
       ? await auth.client.from('notice_subjects').select('id, name, notice_id, is_core, notice_topics(text, position)').eq('id', task.subject_id).maybeSingle()
       : { data: null };
@@ -209,7 +242,7 @@ Deno.serve(async (req) => {
 
     // Revisão semanal: os erros vencidos do caderno deste concurso, do cache, sem créditos. As sessões não intercalam erros:
     // eles esperam por esta tarefa.
-    if (task.kind === 'weekly_review') {
+    if (task.kind === 'weekly_review' && !mixed) {
       const exclude = Array.isArray(body.exclude) ? (body.exclude as unknown[]).map(String).slice(0, 500) : [];
       const { data: due } = await admin.from('error_book').select('qid').eq('owner_id', auth.user.id).eq('plan_id', task.plan_id).eq('resolved', false)
         .lte('due_on', new Date().toISOString().slice(0, 10)).order('due_on').limit(exclude.length + count);
@@ -219,7 +252,9 @@ Deno.serve(async (req) => {
       const questions = await withStatus(admin, auth.user.id, ids.map((id) => byId.get(id)).filter((q): q is PublicQuestion => !!q));
       return json(200, { questions, reason: questions.length ? null : exclude.length ? 'fim-revisao' : 'sem-erros' });
     }
-    if (!subject) return json(200, { questions: [], reason: 'sem-materia' });
+    // Nas questões da semana, `from` diz qual tema não rendeu (o app sorteia outro).
+    const fromTheme = practiceFrom ? { from: practiceFrom } : {};
+    if (!subject) return json(200, { questions: [], reason: 'sem-materia', ...fromTheme });
     mark('tarefa');
     const topics = ((subject.notice_topics ?? []) as { text: string; position: number }[]).sort((a, b) => a.position - b.position).map((t) => t.text);
 
@@ -301,7 +336,7 @@ Deno.serve(async (req) => {
     mark('estreitamento');
     const allFilters = searchFilters(filter, banca, { ...narrow, format, anyFormat, difficulties: diffs });
     // Sessão sem assunto no banco de questões vai direto para as questões inéditas da IA.
-    if (!allFilters.length && !sid) { await log('qbank_fetch', 'ok'); return json(200, { questions: [], reason: 'sem-assunto' }); }
+    if (!allFilters.length && !sid) { await log('qbank_fetch', 'ok'); return json(200, { questions: [], reason: 'sem-assunto', ...fromTheme }); }
 
     // Peso de cada assunto: medido uma vez por sessão. Se a medição falhar, divide igual e tenta de novo na próxima busca.
     if (!incidence && allFilters.length) {
@@ -588,9 +623,10 @@ Deno.serve(async (req) => {
     // As questões do começo da tarefa (aquecimento, erros do tema) vêm todas, mesmo pedindo 1: saem do banco, na hora, e não
     // voltariam depois, porque o pedido seguinte já não é o começo da tarefa. As que sobraram do cache (já triadas, sem
     // créditos) vêm junto até o lote previsto: são as próximas, sem outra ida ao servidor.
-    const batch = await withStatus(admin, auth.user.id, result.slice(0, Math.max(planned, opening)));
+    const sent = await withStatus(admin, auth.user.id, result.slice(0, Math.max(planned, opening)));
+    const batch = practiceFrom ? sent.map((q) => ({ ...q, fromSession: practiceFrom })) : sent;
     mark('fim');
-    return json(200, { questions: batch, filter: { materia: filter.materia, assuntos: filter.assuntos, how: filter.how }, reason: batch.length ? null : timedOut ? 'demorou' : 'esgotado-dificeis', ...(body.debug ? { timing: marks } : {}) });
+    return json(200, { questions: batch, filter: { materia: filter.materia, assuntos: filter.assuntos, how: filter.how }, reason: batch.length ? null : timedOut ? 'demorou' : 'esgotado-dificeis', ...fromTheme, ...(body.debug ? { timing: marks } : {}) });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     await log(body.action === 'explain' ? 'qbank_explain' : body.action === 'hint' ? 'qbank_hint' : body.action === 'mnemonic' ? 'qbank_mnemonic' : 'qbank_fetch', 'error', message).catch(() => {});

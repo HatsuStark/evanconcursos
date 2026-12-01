@@ -11,10 +11,11 @@ export interface Question {
   fonte?: 'propria';                // banco próprio (apiQuestoes); sem o campo, Quest API
   mnemo?: 'yes' | 'no' | 'maybe';   // mnemônico já existe, foi descartado ou ainda não avaliado
   warmupOf?: string;                // aquecimento: questão da sessão anterior (a resposta conta para ela)
+  fromSession?: string;             // questões da semana: tema de onde veio (a resposta conta para ele)
   prev?: { ok: boolean; at: string; n: number; hint?: boolean }; // já resolvida: última resposta, quando, quantas vezes e se usou dica
 }
 export interface Explanation { resumo: string; alternativas: { letra: string; comentario: string }[]; artigos: string[]; dica: string; fontes: string[]; geradoEm: string }
-export interface NextResult { questions: Question[]; filter?: { materia: string | null; assuntos: string[]; how: string }; reason: 'sem-materia' | 'sem-assunto' | 'esgotado' | 'esgotado-dificeis' | 'demorou' | 'sem-erros' | 'fim-revisao' | null }
+export interface NextResult { questions: Question[]; filter?: { materia: string | null; assuntos: string[]; how: string }; reason: 'sem-materia' | 'sem-assunto' | 'esgotado' | 'esgotado-dificeis' | 'demorou' | 'sem-erros' | 'fim-revisao' | 'sem-temas' | null; from?: string }
 
 async function call<T>(body: Record<string, unknown>): Promise<T> {
   const { data, error } = await supabase.functions.invoke('questions', { body });
@@ -28,7 +29,9 @@ async function call<T>(body: Record<string, unknown>): Promise<T> {
 
 // exclude: questões já mostradas (a revisão semanal tira delas os próximos erros).
 // batch: tamanho previsto do lote quando se pede menos para abrir mais rápido (o aquecimento é dimensionado por ele).
-export const nextQuestions = (taskId: string, count = 5, exclude: string[] = [], batch = count) => call<NextResult>({ action: 'next', taskId, count, exclude, batch });
+// mixed: questões da semana na revisão semanal (cada pedido sorteia um tema); avoid: temas a evitar no sorteio.
+export const nextQuestions = (taskId: string, count = 5, exclude: string[] = [], batch = count, mixed?: { avoid: string[] }) =>
+  call<NextResult>({ action: 'next', taskId, count, exclude, batch, ...(mixed ? { mode: 'mixed', avoid: mixed.avoid } : {}) });
 
 // Primeira busca da tarefa adiantada na tela Hoje (a próxima tarefa) e ao abrir a tela de estudo (a busca leva de 5 a
 // 30 s): quando o estudante chega à aba Questões, ela já veio ou está a caminho. Vale uma vez e por 45 min, o bastante para
@@ -49,7 +52,7 @@ export function takePrefetched(taskId: string): Promise<NextResult> | null {
   return p && Date.now() - p.at < PREFETCH_TTL_MS ? p.result : null;
 }
 // Resposta corrigida direto no banco (answer_question): uma ida e volta, sem passar pela Edge Function.
-// sessionId: questão de aquecimento, que conta para a sessão anterior.
+// sessionId: questão de aquecimento, que conta para a sessão anterior; na revisão semanal, o tema da questão da semana.
 export async function answerQuestion(taskId: string | null, qid: string, chosen: string, context: 'plan' | 'free' | 'review' = 'plan', sessionId?: string) {
   const { data, error } = await supabase.rpc('answer_question', { p_qid: qid, p_chosen: chosen, p_task: taskId, p_context: context, ...(sessionId ? { p_session: sessionId } : {}) });
   if (error) throw new Error(error.message);

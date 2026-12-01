@@ -51,7 +51,8 @@ export type BlockKind = 'theory' | 'consolidation' | 'final_review' | 'pente_fin
 // item: no bloco de teoria, o índice do tópico/sessão da matéria; na lei seca, o da sessão relida; -1 nos demais.
 export interface Block { kind: BlockKind; subject: string; minutes: number; item: number; text: string; keyword: string; goal: number }
 export type DayKind = '' | 'rest' | 'exam' | 'eve' | 'weekly_review' | 'simulado' | 'study';
-export interface ScheduledDay { text: string; hours: number; kind: DayKind; blocks: Block[]; light?: boolean }
+// goal: no dia todo de revisão semanal (dia curto), a meta das questões da semana.
+export interface ScheduledDay { text: string; hours: number; kind: DayKind; blocks: Block[]; light?: boolean; goal?: number }
 export interface Week { title: string; days: ScheduledDay[] }
 export interface ScheduleSummary {
   weeks: number; studyDays: number; theory: number; consol: number; final: number; simulados: number; lawReading: number; hours: number;
@@ -118,7 +119,12 @@ export function horizonShares(weeks: number, openEnded = false) {
 const BLOCK_MINUTES = 75, MAX_BLOCKS = 3, SHORT_DAY = 60, LAW_MIN_DAY = 90, LIGHT_WEEK_EVERY = 5, LIGHT_FACTOR = 0.7;
 // Revisão semanal: 40% do dia, entre 45 min e 1h30; dia com menos de 1h30 fica todo para ela.
 const REVIEW_MIN_DAY = 90;
-const reviewMinutes = (day: number) => Math.min(90, Math.max(45, Math.round((day * 0.4) / 5) * 5));
+export const reviewMinutes = (day: number) => Math.min(90, Math.max(45, Math.round((day * 0.4) / 5) * 5));
+// Questões da semana: etapa da revisão semanal com questões inéditas dos temas já estudados (os da semana primeiro), sem
+// tempo e com dicas. Somam 1h30 (30 questões, 3 min cada) ao bloco da revisão, só fora da reta final e quando a teoria
+// que sobra ainda cobre o edital (folga). A meta sai do tempo da tarefa: o que passa da parte da revisão, até 30.
+export const PRACTICE_GOAL = 30, PRACTICE_MIN_PER_QUESTION = 3, PRACTICE_MINUTES = PRACTICE_GOAL * PRACTICE_MIN_PER_QUESTION;
+export const practiceGoal = (minutes: number) => Math.min(PRACTICE_GOAL, Math.max(0, Math.round((minutes - reviewMinutes(minutes)) / PRACTICE_MIN_PER_QUESTION)));
 // Lei seca: 20 min no dia de até 2h29, 25 min nos maiores.
 const lawMinutes = (day: number) => (day >= 150 ? 25 : 20);
 
@@ -187,7 +193,8 @@ export function keepPartsClose(day: number[], groups: number[][], assign: number
   const groupOf: number[] = [];
   groups.forEach((g, gi) => { for (const k of g) groupOf[k] = gi; });
   const blocksOf = (si: number) => assign.flatMap((s, k) => (s === si ? [k] : []));
-  follows.forEach((f, si) => f.forEach((isPart, j) => {
+  // Duas passadas: as trocas de uma matéria podem aproximar (sem chegar ao limite) a parte de outra, que a segunda acerta.
+  for (let pass = 0; pass < 2; pass++) follows.forEach((f, si) => f.forEach((isPart, j) => {
     if (!isPart) return;
     const ks = blocksOf(si), prev = ks[j - 1], cur = ks[j];
     if (prev === undefined || cur === undefined) return;
@@ -207,6 +214,22 @@ export function keepPartsClose(day: number[], groups: number[][], assign: number
         const after = blocksOf(sj);
         if (follows[sj]!.every((p, i) => !p || linkOk(day, before, after, i))) return;
         [assign[y], assign[cur]] = [sj, si];
+      }
+    }
+    // Sem bloco para trazer a parte para perto: leva a anterior para perto dela (troca com um bloco de outra matéria nos
+    // dias logo antes). Nenhuma parte das duas matérias pode ficar mais longe.
+    const d1 = day[cur]!;
+    for (const limit of [PART_GAP, PART_MAX_GAP]) {
+      for (let z = cur - 1; z > prev; z--) {
+        const sj = assign[z]!, dz = day[z]!;
+        if (dz >= d1 || dz < d1 - limit || sj === si) continue;
+        if (groups[groupOf[z]!]!.some((k) => k !== z && assign[k] === si)) continue;
+        if (groups[groupOf[prev]!]!.some((k) => k !== prev && assign[k] === sj)) continue;
+        const beforeI = blocksOf(si), beforeJ = blocksOf(sj);
+        [assign[z], assign[prev]] = [si, sj];
+        const afterI = blocksOf(si), afterJ = blocksOf(sj);
+        if (follows[si]!.every((p, i) => !p || linkOk(day, beforeI, afterI, i)) && follows[sj]!.every((p, i) => !p || linkOk(day, beforeJ, afterJ, i))) return;
+        [assign[z], assign[prev]] = [sj, si];
       }
     }
   }));
@@ -234,10 +257,17 @@ export function subjectTasks(name: string, topics: string[], n: number): TaskTex
   return out;
 }
 
-interface Slot { date: Date; week: number; hours: number; kind: DayKind; text: string; final: boolean; light: boolean; review: boolean; blocks: Block[] }
+interface Slot { date: Date; week: number; hours: number; kind: DayKind; text: string; final: boolean; light: boolean; review: boolean; blocks: Block[]; goal?: number }
 interface Pending { slot: Slot; day: number; minutes: number; kind: BlockKind | 'flex' }
 
+const NO_SLACK = Error('sem folga');
+// Com as questões da semana; sem folga (a teoria que sobra não cobre o edital) ou sem caber, o mesmo plano sem elas. No
+// plano sem prazo o calendário é que se estende, então elas sempre entram.
 export function generateSchedule(input: ScheduleInput, rawConfig: unknown): Schedule {
+  try { return buildSchedule(input, rawConfig, true); } catch { return buildSchedule(input, rawConfig, false); }
+}
+
+function buildSchedule(input: ScheduleInput, rawConfig: unknown, practice: boolean): Schedule {
   const cfg = normalizeConfig(rawConfig, input), start = parseYmd(input.startDate) ?? new Date(), exam = parseYmd(input.examDate);
   if (!exam) throw Error('Informe a data da prova no plano.');
   if (exam <= start) throw Error('A data da prova precisa ser depois do início dos estudos.');
@@ -295,7 +325,7 @@ export function generateSchedule(input: ScheduleInput, rawConfig: unknown): Sche
     const free = list.filter((s) => s.kind === 'study');
     if (list.length < 4 || !free.length) continue;
     const day = free[free.length - 1]!;
-    if (dayMinutes(day) < REVIEW_MIN_DAY) Object.assign(day, { kind: 'weekly_review', text: 'Revisão da semana e caderno de erros' });
+    if (dayMinutes(day) < REVIEW_MIN_DAY) Object.assign(day, { kind: 'weekly_review', text: 'Revisão da semana e caderno de erros', goal: practice && !day.final ? practiceGoal(dayMinutes(day)) : 0 });
     else day.review = true;
   }
   study = study.filter((s) => s.kind === 'study');
@@ -305,8 +335,13 @@ export function generateSchedule(input: ScheduleInput, rawConfig: unknown): Sche
   const blocks: Pending[] = [];
   let finalDay = 0;
   study.forEach((s, day) => {
-    const review = s.review ? reviewMinutes(dayMinutes(s)) : 0, minutes = dayMinutes(s) - review;
+    // Com as questões da semana, o bloco da revisão cresce 1h30; se a sobra do dia não dá um bloco, o dia todo é dela.
+    const withPractice = s.review && practice && !s.final;
+    let review = s.review ? reviewMinutes(dayMinutes(s)) + (withPractice ? PRACTICE_MINUTES : 0) : 0;
+    if (withPractice && dayMinutes(s) - review < SHORT_DAY) review = dayMinutes(s);
+    const minutes = dayMinutes(s) - review;
     if (review) blocks.push({ slot: s, day, minutes: review, kind: 'weekly_review' });
+    if (!minutes) return;
     const law = cfg.lawReading && minutes >= LAW_MIN_DAY ? lawMinutes(minutes) : 0;
     if (law) blocks.push({ slot: s, day, minutes: law, kind: 'lei_seca' });
     if (s.final) {
@@ -333,6 +368,8 @@ export function generateSchedule(input: ScheduleInput, rawConfig: unknown): Sche
   const demand = names.map((n) => subjectDemand(cfg.subjects[n]!));
   const floors = names.map((n) => { const s = cfg.subjects[n]!; return Math.max(Math.ceil((s.topicCount ?? s.topics.length) / 4), s.minBlocks ?? 0); });
   const sized = input.openEnded && names.some((n) => cfg.subjects[n]!.minBlocks);
+  // Folga: com as questões da semana, a teoria ainda precisa caber nos mínimos do edital (no plano com prazo).
+  if (practice && !input.openEnded && theoryBlocks.length < floors.reduce((a, b) => a + b, 0)) throw NO_SLACK;
   const counts = apportionWithFloors(demand, floors, theoryBlocks.length, sized ? 1 : 0.6);
   const queues = names.map((n, i) => subjectTasks(n, cfg.subjects[n]!.topics, counts[i]!));
   // Matéria de cada bloco de teoria: a ordem suave do `interleave`, corrigida trocando blocos com dias próximos para não
@@ -422,7 +459,9 @@ export function generateSchedule(input: ScheduleInput, rawConfig: unknown): Sche
     if (!s.lawItems?.[block.item]) continue;
     for (const gap of (s.incidence?.[block.item] ?? 2) >= 3 ? [1, 7, 30] : [1, 7]) due.push({ day: b.day + gap, subject: names.indexOf(block.subject), item: block.item });
   }
-  for (const b of blocks) if (b.kind === 'weekly_review') out.set(b, { kind: 'weekly_review', subject: '', minutes: b.minutes, item: -1, text: 'Revisão da semana e caderno de erros', keyword: '', goal: 0 });
+  for (const b of blocks) if (b.kind === 'weekly_review') {
+    out.set(b, { kind: 'weekly_review', subject: '', minutes: b.minutes, item: -1, text: 'Revisão da semana e caderno de erros', keyword: '', goal: practice && !b.slot.final ? practiceGoal(b.minutes) : 0 });
+  }
   for (const b of blocks) {
     const block = out.get(b);
     if (block) { b.slot.blocks.push(block); continue; }
@@ -445,7 +484,7 @@ export function generateSchedule(input: ScheduleInput, rawConfig: unknown): Sche
     const phase = final > theory ? 'Reta final' : theory ? 'Teoria e questões' : 'Semana';
     const title = days.some((d) => d.kind === 'exam') && !subs.length ? 'Semana da prova'
       : `${phase}${days.some((d) => d.light) ? ' (semana leve)' : ''}${subs.length ? ': ' + subs.join(', ') : ''}`;
-    weeks.push({ title, days: days.map((d) => ({ text: d.text, hours: d.light ? Math.round(d.hours * LIGHT_FACTOR * 100) / 100 : d.hours, kind: d.kind, blocks: d.blocks, ...(d.light ? { light: true } : {}) })) });
+    weeks.push({ title, days: days.map((d) => ({ text: d.text, hours: d.light ? Math.round(d.hours * LIGHT_FACTOR * 100) / 100 : d.hours, kind: d.kind, blocks: d.blocks, ...(d.light ? { light: true } : {}), ...(d.goal ? { goal: d.goal } : {}) })) });
   }
   const allBlocks = slots.flatMap((s) => s.blocks), of = (k: BlockKind) => allBlocks.filter((b) => b.kind === k).length;
   const summary: ScheduleSummary = {

@@ -72,7 +72,8 @@ describe('cronograma com partes', () => {
   const sessions = (name: string, n: number) => Array.from({ length: n }, (_, j) => (j % 5 === 1 ? `Tema ${j} (parte 1 de 2)` : j % 5 === 2 ? `Tema ${j - 1} (parte 2 de 2)` : `${name} ${j}`));
   const cfg: ScheduleConfig = { ...base, subjects: Object.fromEntries(counts.map((c) => [c.name, { ...base.subjects[c.name]!, topics: sessions(c.name, c.days) }])) };
   it('cada parte cai até 3 dias de estudo depois da anterior, nunca no mesmo dia', () => {
-    const days = generateSchedule(plan, cfg).weeks.flatMap((w) => w.days).filter((d) => d.blocks.length);
+    // O dia da revisão semanal com as questões da semana pode não ter teoria: não conta na distância entre as partes.
+    const days = generateSchedule(plan, cfg).weeks.flatMap((w) => w.days).filter((d) => d.blocks.some((b) => b.kind === 'theory'));
     const seen = new Map<string, { text: string; day: number }>();
     let checked = 0;
     days.forEach((d, i) => d.blocks.filter((b) => b.kind === 'theory').forEach((b) => {

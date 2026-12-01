@@ -135,7 +135,7 @@ export function buildPlanPayload(b: PlanBase, sessions: Record<string, Session[]
     const date = new Date(monday); date.setDate(monday.getDate() + wi * 7 + di);
     if (d.kind !== 'study') {
       tasks.push({ date: ymd(date), position: 0, minutes: Math.round(d.hours * 60), kind: d.kind, subjectId: null, sessionKey: null,
-        title: TITLES[d.kind] ?? d.text, keyword: '', goal: d.kind === 'simulado' ? b.totalQuestions : 0 });
+        title: TITLES[d.kind] ?? d.text, keyword: '', goal: d.kind === 'simulado' ? b.totalQuestions : d.goal ?? 0 });
       return;
     }
     d.blocks.forEach((block, position) => {

@@ -2,7 +2,7 @@
 // curtas, montadas sem IA quando a fila acaba. Os dias vão para as matérias pelo peso no edital e pela fraqueza; dentro de
 // cada matéria, vêm primeiro as sessões mais fracas e há mais tempo sem ver.
 import { DAY_MS, parseYmd, ymd } from './dates.ts';
-import { apportion, interleave, splitDay, theoryGoal } from './scheduler.ts';
+import { apportion, interleave, practiceGoal, splitDay, theoryGoal } from './scheduler.ts';
 import { movedGoal, overdueTasks, subjectWeakness, type NewTask, type ReplanAttempt, type ReplanSubject, type ReplanTask } from './replan.ts';
 
 const REFILL_BELOW = 3; // tarefas pendentes que disparam a próxima rodada
@@ -105,7 +105,8 @@ export function nextRound(p: { tasks: ReplanTask[]; subjects: ReplanSubject[]; a
       if (list.length < 4) continue;
       const day = list[list.length - 1]!;
       free.delete(day);
-      out.push({ date: day.date, position: 0, minutes: day.minutes, kind: 'weekly_review', subjectId: null, sessionId: null, title: 'Revisão da semana e caderno de erros', keyword: '', goal: 0, fromTaskId: null });
+      // Dia todo da revisão: o que passa da parte dela vira as questões da semana (plano sem prazo: sempre há folga).
+      out.push({ date: day.date, position: 0, minutes: day.minutes, kind: 'weekly_review', subjectId: null, sessionId: null, title: 'Revisão da semana e caderno de erros', keyword: '', goal: practiceGoal(day.minutes), fromTaskId: null });
     }
   }
 
