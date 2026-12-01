@@ -267,7 +267,11 @@ export function prepareGuides(planId: string) {
     if (localStorage.getItem(key) === day) return;
     localStorage.setItem(key, day);
   } catch { return; }
-  void supabase.functions.invoke('study-guide', { body: { action: 'prepare', planId } }).catch(() => {});
+  // Uma apostila por chamada (cabe no limite de 150 s da função); a segunda, um pouco depois, acha a primeira em
+  // andamento e prepara a sessão seguinte.
+  const prepare = () => void supabase.functions.invoke('study-guide', { body: { action: 'prepare', planId } }).catch(() => {});
+  prepare();
+  setTimeout(prepare, 5000);
 }
 
 // Cobrança estimada de cada sessão do plano (1 a 3), para priorizar os temas quando o tempo aperta.

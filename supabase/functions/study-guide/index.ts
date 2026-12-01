@@ -29,8 +29,15 @@ const STUCK_MS = 3 * 60 * 1000; // geração interrompida: libera nova tentativa
 // Raciocínio baixo na completa e no aprofundamento: o tempo é quase todo de escrita, e o raciocínio padrão chegava a
 // 3.700 tokens sem ganho visível no texto (evals/guide-run.ts, 2026-11-04).
 const GUIDE_THINKING = 'low' as const;
-// Por chamada, cabe no limite de tempo da função (150 s). Horizonte curto: a sessão quase certamente será estudada.
-const PREPARE_DAYS = 3, PREPARE_MAX = 2;
+// A função é encerrada 150 s depois de começar, com o trabalho em segundo plano junto e sem passar pelo catch. Duas
+// apostilas em sequência numa chamada (uma leva 40 a 70 s, mais os artigos relacionados) estouravam esse limite: a
+// segunda ficava "running" e gravada pela metade, sem prática, e era servida assim a todos com o mesmo tema. Agora é uma
+// por chamada, e cada chamada à IA respeita o prazo, contado do início da requisição. Horizonte curto: a sessão quase
+// certamente será estudada.
+const PREPARE_DAYS = 3, PREPARE_MAX = 1;
+const BUDGET_MS = 135 * 1000;
+// Artigos relacionados depois da apostila só com esta folga; sem ela, ficam para quando o estudante abrir a apostila.
+const RELATED_MIN_MS = 50 * 1000;
 const PREPARE_RETRY_MS = 24 * 3600 * 1000; // apostila que falhou não gasta de novo sem o estudante pedir
 
 type Auth = Exclude<Awaited<ReturnType<typeof requireUser>>, Response>;
@@ -97,7 +104,14 @@ async function boardEvidence(admin: Admin, ownerId: string, ctx: GuideContext): 
   }
 }
 
-async function generate(admin: Admin, ownerId: string, jobId: string, ctx: GuideContext) {
+// Tempo que resta até o prazo; pouco demais para uma chamada à IA, falha já (e o catch grava o estado certo).
+function remaining(deadline: number) {
+  const left = deadline - Date.now();
+  if (left < 8_000) throw new Error('Tempo esgotado ao escrever a apostila.');
+  return left;
+}
+
+async function generate(admin: Admin, ownerId: string, jobId: string, ctx: GuideContext, deadline: number) {
   const { key, articles, cargo, duties, otherRoles } = ctx;
   const { model, apiKey } = aiFor('guide'), started = Date.now();
   // Destaques dos mais cobrados e seções sem trecho: só no prompt (a chave do cache não muda).
@@ -117,8 +131,8 @@ async function generate(admin: Admin, ownerId: string, jobId: string, ctx: Guide
   };
   // Formato predominante da banca na matéria: as questões de fixação seguem ele.
   const format = async () => String((await admin.from('qbank_subject_maps').select('banca_tipo').eq('subject_id', ctx.subjectId).maybeSingle()).data?.banca_tipo ?? '');
-  const ask = <T,>(schema: z.ZodType<T>, jsonSchema: unknown, stage?: string) => generateJson({ apiKey, model, schema, jsonSchema, temperature: 0.3, thinkingLevel: GUIDE_THINKING,
-    parts: [{ text: guidePrompt({ ...input, cargo, duties, otherRoles, part: 'texto', stage }) }] }).then((r) => { add(r.usage); return r.data; });
+  const ask = <T,>(schema: z.ZodType<T>, jsonSchema: unknown, stage?: string) => Promise.resolve().then(() => generateJson({ apiKey, model, schema, jsonSchema, temperature: 0.3, thinkingLevel: GUIDE_THINKING, timeoutMs: remaining(deadline),
+    parts: [{ text: guidePrompt({ ...input, cargo, duties, otherRoles, part: 'texto', stage }) }] })).then((r) => { add(r.usage); return r.data; });
   // Texto da apostila em partes: o roteiro aparece na hora e cada parte é gravada quando fica pronta (as gravações vão em
   // fila, para uma não passar a outra). Sem roteiro, ou sem nenhuma seção escrita, volta ao texto numa chamada só.
   const writeText = async (): Promise<GuideText> => {
@@ -149,7 +163,7 @@ async function generate(admin: Admin, ownerId: string, jobId: string, ctx: Guide
       const base = { ...input, cargo, boardQuestions: [], format: await format(), duties, otherRoles };
       const halves: [Partial<Guide> | null, Partial<Guide> | null] = [null, null];
       let shown = Promise.resolve();
-      const half = (i: 0 | 1) => generateJson({ apiKey, model, schema: ReviewHalves[i] as z.ZodType<Partial<Guide>>, jsonSchema: reviewHalfJsonSchema(i), temperature: 0.3, thinkingLevel: GUIDE_THINKING,
+      const half = (i: 0 | 1) => generateJson({ apiKey, model, schema: ReviewHalves[i] as z.ZodType<Partial<Guide>>, jsonSchema: reviewHalfJsonSchema(i), temperature: 0.3, thinkingLevel: GUIDE_THINKING, timeoutMs: remaining(deadline),
         parts: [{ text: guidePrompt({ ...base, stage: reviewStage(i) }) }] }).then((r) => {
         add(r.usage);
         halves[i] = r.data;
@@ -162,7 +176,7 @@ async function generate(admin: Admin, ownerId: string, jobId: string, ctx: Guide
     } else {
       // Prática em paralelo, com raciocínio baixo (o tempo é de escrita): começa quando as questões da banca chegam.
       const practice = boardEvidence(admin, ownerId, ctx).then(async (boardQuestions) => {
-        const p = await generateJson({ apiKey, model, schema: GuidePractice, jsonSchema: guidePracticeJsonSchema(), temperature: 0.3, thinkingLevel: GUIDE_THINKING,
+        const p = await generateJson({ apiKey, model, schema: GuidePractice, jsonSchema: guidePracticeJsonSchema(), temperature: 0.3, thinkingLevel: GUIDE_THINKING, timeoutMs: remaining(deadline),
           parts: [{ text: guidePrompt({ ...input, cargo, boardQuestions, format: await format(), duties, otherRoles, part: 'pratica' }) }] });
         add(p.usage);
         return { data: p.data, board: boardQuestions.length };
@@ -176,13 +190,16 @@ async function generate(admin: Admin, ownerId: string, jobId: string, ctx: Guide
     // "+partes": escrita em partes (a chave do cache continua a da versão do prompt, para não refazer as apostilas já feitas).
     await logUsage(admin, { ownerId, jobId, operation: 'study_guide', model, promptVersion: `${guideVersion(input.depth)}${split || input.depth === 'revisao' ? '+partes' : ''}`, usage, latencyMs: Date.now() - started, status: 'ok' });
     // Já com a apostila na tela: os artigos relacionados chegam em seguida.
-    if (wantsRelated(input.depth)) await ensureRelated(admin, ownerId, ctx, key).catch((e) => console.error('related:', e));
+    if (wantsRelated(input.depth) && deadline - Date.now() > RELATED_MIN_MS) await ensureRelated(admin, ownerId, ctx, key).catch((e) => console.error('related:', e));
   } catch (err) {
     if (err instanceof GeminiError && err.usage) add(err.usage);
     // Prática falhou com o texto já gravado: a apostila fica só com o texto, sem esperar mais.
     if (text) {
       const { parcial: _, ...done } = partialGuide(text);
       await save(done, 0).catch(() => {});
+    } else {
+      // Texto incompleto (roteiro e só algumas seções) não fica no cache: seria servido como apostila pronta.
+      await admin.from('study_guides').delete().eq('cache_key', key).eq('content->>parcial', 'true');
     }
     const message = err instanceof Error ? err.message : String(err);
     await admin.from('ai_jobs').update({ status: 'failed', finished_at: new Date().toISOString(), error: message.slice(0, 1000) }).eq('id', jobId);
@@ -263,7 +280,7 @@ async function penteFino(auth: Auth, admin: Admin, taskId: string) {
 }
 
 // Uma de cada vez e na ordem do cronograma. O que já existe não conta no limite.
-async function prepare(auth: Auth, admin: Admin, planId: string) {
+async function prepare(auth: Auth, admin: Admin, planId: string, deadline: number) {
   const from = new Date().toISOString().slice(0, 10), to = new Date(Date.now() + PREPARE_DAYS * 864e5).toISOString().slice(0, 10);
   const { data: tasks } = await auth.client.from('tasks').select('subject_id, session_id').eq('plan_id', planId).is('superseded_in_version', null).is('done_at', null)
     .not('session_id', 'is', null).gte('date', from).lte('date', to).order('date').order('position').limit(20);
@@ -281,7 +298,7 @@ async function prepare(auth: Auth, admin: Admin, planId: string) {
     if (isRunning(job) || failed?.length) continue;
     const jobId = await claim(admin, auth.user.id, ctx, 'preparo');
     if (!jobId) continue;
-    await generate(admin, auth.user.id, jobId, ctx);
+    await generate(admin, auth.user.id, jobId, ctx, deadline);
     made++;
   }
 }
@@ -315,13 +332,14 @@ async function trueFalse(admin: Admin, ownerId: string, guideId: string) {
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
   if (req.method !== 'POST') return json(405, { error: 'Método não permitido.' });
+  const deadline = Date.now() + BUDGET_MS;
   const auth = await requireUser(req);
   if (auth instanceof Response) return auth;
   const body = await req.json().catch(() => ({}));
   const admin = adminClient();
   try {
     if (body.action === 'prepare') {
-      EdgeRuntime.waitUntil(prepare(auth, admin, String(body.planId ?? '')).catch((e) => console.error('prepare:', e)));
+      EdgeRuntime.waitUntil(prepare(auth, admin, String(body.planId ?? ''), deadline).catch((e) => console.error('prepare:', e)));
       return json(202, { ok: true });
     }
     if (body.action === 'pente') return json(200, { items: await penteFino(auth, admin, String(body.taskId ?? '')) });
@@ -346,7 +364,7 @@ Deno.serve(async (req) => {
       return json(202, { pending: true });
     }
     const jobId = await claim(admin, auth.user.id, ctx, 'estudante');
-    if (jobId) EdgeRuntime.waitUntil(generate(admin, auth.user.id, jobId, ctx));
+    if (jobId) EdgeRuntime.waitUntil(generate(admin, auth.user.id, jobId, ctx, deadline));
     return json(202, { pending: true });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
