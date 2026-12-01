@@ -69,7 +69,7 @@ function LawBlock({ lawRef, own }: { lawRef: LawRef; own: LawEntry[] }) {
           <label className="law-search"><Search size={15} /><input className="input" placeholder="Artigo (ex.: 121) ou palavra" value={search} onChange={(e) => setSearch(e.target.value)} /></label>
         )}
       </header>
-      {q.isLoading && <div className="muted small" style={{ display: 'flex', gap: 8, alignItems: 'center' }}><span className="spinner" /> Carregando o texto oficial… (na primeira vez, pode levar alguns segundos)</div>}
+      {q.isPending && <div className="muted small" style={{ display: 'flex', gap: 8, alignItems: 'center' }}><span className="spinner" /> Carregando o texto oficial… (na primeira vez, pode levar alguns segundos)</div>}
       {q.isError && <p className="error">{(q.error as Error).message}</p>}
       {q.data && !articles.length && <p className="muted">Nenhum artigo encontrado{search ? ' para a busca' : ' nesse intervalo'}.</p>}
       {/* PDF enviado só com parte da norma (antes de o envio recusar trechos): pede a norma completa no lugar. */}

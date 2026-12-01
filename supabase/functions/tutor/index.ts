@@ -31,6 +31,11 @@ import { lacksMark, lacksText } from '../../../shared/qbank/own.ts';
 declare const EdgeRuntime: { waitUntil(p: Promise<unknown>): void };
 
 const STUCK_MS = 4 * 60 * 1000; // geração interrompida: libera nova tentativa
+// A função é encerrada 150 s depois de começar (limite de relógio), com a geração em segundo plano junto e sem passar
+// pelo catch: o job ficava "running" e o estudante esperava 4 minutos. Cada chamada à IA respeita este prazo, contado do
+// início da requisição; estourado, a geração falha normalmente e guarda o roteiro para a próxima tentativa.
+const BUDGET_MS = 135 * 1000;
+const OUTLINE_REUSE_MS = 24 * 60 * 60 * 1000;
 const THINKING = 'low' as const;
 // O revisor raciocina mais: é ele quem segura gabarito errado e ambiguidade.
 const VERIFY_THINKING = 'medium' as const;
@@ -85,12 +90,21 @@ function usageAcc() {
 
 // Conferência pelo revisor (IA), com uma nova tentativa. Sem conferência, as perguntas não são servidas. O exemplo
 // resolvido, quando há, é conferido junto (id "ex"); reprovado, a aula segue sem ele.
-async function verify(ai: { model: string; apiKey: string }, acc: ReturnType<typeof usageAcc>, input: TutorInput, qs: TutorQuestion[], example: WorkedExample | null = null) {
+// Tempo que resta até o prazo; pouco demais para uma chamada à IA, falha já.
+function remaining(deadline: number) {
+  const left = deadline - Date.now();
+  if (left < 8_000) throw new Error('Tempo esgotado ao preparar a aula.');
+  return left;
+}
+
+async function verify(ai: { model: string; apiKey: string }, acc: ReturnType<typeof usageAcc>, input: TutorInput, qs: TutorQuestion[], example: WorkedExample | null, deadline: number) {
   if (!qs.length) return { qs, example: null };
   let last: unknown;
   for (let i = 0; i < 2; i++) {
+    // Segunda tentativa só com folga: sem ela, a falha sai antes do encerramento da função.
+    if (i > 0 && deadline - Date.now() < 30_000) break;
     try {
-      const r = await generateJson({ ...ai, schema: TutorVerdicts, jsonSchema: tutorVerdictsJsonSchema(), temperature: 0, thinkingLevel: VERIFY_THINKING, parts: [{ text: tutorVerifyPrompt(input, qs, example) }] });
+      const r = await generateJson({ ...ai, schema: TutorVerdicts, jsonSchema: tutorVerdictsJsonSchema(), temperature: 0, thinkingLevel: VERIFY_THINKING, timeoutMs: remaining(deadline), parts: [{ text: tutorVerifyPrompt(input, qs, example) }] });
       acc.add(r.usage);
       const out = applyVerdicts(qs, r.data);
       const rejected = r.data.avaliacoes.filter((a) => !a.aprovada);
@@ -104,11 +118,21 @@ async function verify(ai: { model: string; apiKey: string }, acc: ReturnType<typ
   throw last;
 }
 
-async function generate(admin: Admin, ownerId: string, jobId: string, ctx: Ctx) {
+// Roteiro de uma tentativa recente que não terminou (mesma aula): a próxima começa dele, sem refazer essa etapa.
+async function savedOutline(admin: Admin, key: string) {
+  const { data } = await admin.from('ai_jobs').select('result').eq('kind', 'tutor_lesson').eq('status', 'failed').eq('input->>cacheKey', key)
+    .gt('created_at', new Date(Date.now() - OUTLINE_REUSE_MS).toISOString()).not('result->outline', 'is', null)
+    .order('created_at', { ascending: false }).limit(1).maybeSingle();
+  const o = (data?.result as { outline?: Pick<TutorLesson, 'titulo' | 'conceitos'> } | null)?.outline;
+  return o && Array.isArray(o.conceitos) && o.conceitos.length >= 2 ? o : null;
+}
+
+async function generate(admin: Admin, ownerId: string, jobId: string, ctx: Ctx, deadline: number) {
   const ai = aiFor('tutor'), started = Date.now(), acc = usageAcc();
   const { input, key } = ctx;
   const ask = <T,>(schema: z.ZodType<T>, jsonSchema: unknown, text: string) =>
-    generateJson({ ...ai, schema, jsonSchema, temperature: 0.4, thinkingLevel: THINKING, parts: [{ text }] }).then((r) => { acc.add(r.usage); return r.data; })
+    Promise.resolve().then(() => generateJson({ ...ai, schema, jsonSchema, temperature: 0.4, thinkingLevel: THINKING, timeoutMs: remaining(deadline), parts: [{ text }] }))
+      .then((r) => { acc.add(r.usage); return r.data; })
       .catch((e) => { if (e instanceof GeminiError) acc.add(e.usage); throw e; });
   const save = async (content: TutorLesson) => {
     const { error } = await admin.from('tutor_lessons').upsert({
@@ -118,31 +142,36 @@ async function generate(admin: Admin, ownerId: string, jobId: string, ctx: Ctx) 
     if (error) throw new Error(error.message);
   };
   const clean = { provided: ctx.articles, subject: input.subject, extra: ctx.extra };
+  let roteiro: Pick<TutorLesson, 'titulo' | 'conceitos'> | null = null;
   try {
-    const outline = await ask(TutorOutline, tutorOutlineJsonSchema(), tutorOutlinePrompt(input));
-    const conceitos = cleanConcepts(outline.conceitos, clean).slice(0, 8);
-    if (conceitos.length < 2) throw new Error('Roteiro sem conceitos suficientes.');
-    const roteiro = { titulo: outline.titulo, conceitos };
+    roteiro = await savedOutline(admin, key);
+    if (!roteiro) {
+      const outline = await ask(TutorOutline, tutorOutlineJsonSchema(), tutorOutlinePrompt(input));
+      const conceitos = cleanConcepts(outline.conceitos, clean).slice(0, 8);
+      if (conceitos.length < 2) throw new Error('Roteiro sem conceitos suficientes.');
+      roteiro = { titulo: outline.titulo, conceitos };
+    }
+    const plan = roteiro, { conceitos } = plan;
     const part = async (p: TutorPart) => {
       const r: { questoes: unknown[]; exemplo?: WorkedExample } = p === 'pratica'
-        ? await ask(TutorPractice, tutorPracticeJsonSchema(), tutorQuestionsPrompt(input, roteiro, p))
-        : await ask(TutorQuestions, tutorQuestionsJsonSchema(), tutorQuestionsPrompt(input, roteiro, p));
+        ? await ask(TutorPractice, tutorPracticeJsonSchema(), tutorQuestionsPrompt(input, plan, p))
+        : await ask(TutorQuestions, tutorQuestionsJsonSchema(), tutorQuestionsPrompt(input, plan, p));
       const { kept, dropped } = cleanQuestions(r.questoes as TutorQuestion[], { ...clean, concepts: conceitos });
       if (dropped.length) console.log(`tutor ${p}: descartadas`, dropped.map((d) => `${d.id}: ${d.motivo}`).join(' | '));
-      return await verify(ai, acc, input, kept, cleanExample(r.exemplo, { ...clean, concepts: conceitos }));
+      return await verify(ai, acc, input, kept, cleanExample(r.exemplo, { ...clean, concepts: conceitos }), deadline);
     };
     // Diagnóstico e construção primeiro: gravados assim que conferidos, o estudante já começa.
     const pratica = part('pratica');
     pratica.catch(() => {}); // tratada no await abaixo
     const inicio = (await part('inicio')).qs;
-    const first: TutorLesson = { ...roteiro, questoes: inicio, parcial: true };
+    const first: TutorLesson = { ...plan, questoes: inicio, parcial: true };
     if (!lessonUsable(first)) throw new Error('Perguntas de construção insuficientes depois da conferência.');
     await save(first);
     const { qs: rest, example } = await pratica;
     // Repetidas entre as duas partes: fica a primeira (as do início já podem estar na tela).
     // Sem embaralhar de novo: as alternativas das perguntas do início já podem estar na tela.
     const all = cleanQuestions([...inicio, ...rest], { ...clean, concepts: conceitos, shuffle: false }).kept;
-    await save({ ...roteiro, questoes: all, exemplo: example });
+    await save({ ...plan, questoes: all, exemplo: example });
     await admin.from('ai_jobs').update({ status: 'succeeded', finished_at: new Date().toISOString(), result: { questions: all.length } }).eq('id', jobId);
     await logUsage(admin, { ownerId, jobId, operation: 'tutor_lesson', model: ai.model, promptVersion: TUTOR_PROMPT_VERSION, usage: acc.get(), latencyMs: Date.now() - started, status: 'ok' });
   } catch (err) {
@@ -150,7 +179,7 @@ async function generate(admin: Admin, ownerId: string, jobId: string, ctx: Ctx) 
     // Aula parcial que não se completou não fica no cache: a próxima tentativa refaz tudo. Quem já está no meio dela
     // continua, pois a sessão guarda a sua cópia.
     await admin.from('tutor_lessons').delete().eq('cache_key', key).eq('content->>parcial', 'true');
-    await admin.from('ai_jobs').update({ status: 'failed', finished_at: new Date().toISOString(), error: message.slice(0, 1000) }).eq('id', jobId);
+    await admin.from('ai_jobs').update({ status: 'failed', finished_at: new Date().toISOString(), error: message.slice(0, 1000), ...(roteiro ? { result: { outline: roteiro } } : {}) }).eq('id', jobId);
     await logUsage(admin, { ownerId, jobId, operation: 'tutor_lesson', model: ai.model, promptVersion: TUTOR_PROMPT_VERSION, usage: acc.get(), latencyMs: Date.now() - started, status: 'error', error: message }).catch(() => {});
   }
 }
@@ -163,6 +192,7 @@ const served = (row: { content: TutorLesson; blocked: string[] | null }): TutorL
 };
 
 async function lesson(auth: Auth, admin: Admin, body: { taskId?: unknown; poll?: unknown }) {
+  const deadline = Date.now() + BUDGET_MS;
   const ctx = await resolve(auth, admin, String(body.taskId ?? ''));
   if (!ctx) return json(400, { error: 'O Aprender por Questões funciona nas tarefas com conteúdo do edital.' });
   const { data: row } = await admin.from('tutor_lessons').select('content, blocked').eq('cache_key', ctx.key).maybeSingle();
@@ -173,7 +203,7 @@ async function lesson(auth: Auth, admin: Admin, body: { taskId?: unknown; poll?:
     return json(202, { pending: true });
   }
   const jobId = await claim(admin, auth.user.id, ctx);
-  if (jobId) EdgeRuntime.waitUntil(generate(admin, auth.user.id, jobId, ctx));
+  if (jobId) EdgeRuntime.waitUntil(generate(admin, auth.user.id, jobId, ctx, deadline));
   return json(202, { pending: true });
 }
 
@@ -219,7 +249,7 @@ async function review(auth: Auth, admin: Admin, planId: string) {
     const { kept } = cleanQuestions((r.data.questoes as TutorQuestion[]).map((q) => ({ ...q, etapa: 'revisao' as const })), { concepts, provided: sources?.articles ?? [], subject, extra: sources?.extra ?? [], existing: recent });
     // Uma por conceito: a primeira que passou.
     const one = ids.flatMap((id) => kept.filter((q) => q.conceito === id).slice(0, 1));
-    const verified = (await verify(ai, acc, input, one)).qs;
+    const verified = (await verify(ai, acc, input, one, null, started + BUDGET_MS)).qs;
     await logUsage(admin, { ownerId: auth.user.id, operation: 'tutor_review', model: ai.model, promptVersion: TUTOR_REVIEW_VERSION, usage: acc.get(), latencyMs: Date.now() - started, status: 'ok' });
     const keyOf = new Map(ids.map((id, i) => [id, due[i]!.concept_key]));
     return json(200, {

@@ -75,12 +75,17 @@ export async function deleteOwnLaw(n: OwnNorm) {
 export { rangesLabel };
 
 // Garante a lei no banco (a função legal-text busca no normas.leg.br na primeira vez) e devolve os artigos.
-export const useLawArticles = (ref: LawRef | null, own: LawEntry[] = []) => useQuery({
-  queryKey: ['law', ref?.law, JSON.stringify(ref?.ranges ?? [])],
-  enabled: !!ref,
+// Norma fora do registro (estadual, achada no edital ou enviada em PDF) só é conhecida depois que a lista de normas chega:
+// a busca espera por ela. Sem isso, a tarefa de lei seca (que abre direto nos artigos) consultava antes da lista, dava
+// "Lei indisponível." e o erro ficava em cache.
+export const useLawArticles = (ref: LawRef | null, own: LawEntry[] = []) => {
+  const ownPending = useOwnLaws().isPending;
+  const law = ref ? lawByKey(ref.law, own) : undefined;
+  return useQuery({
+  queryKey: ['law', ref?.law, law?.urn ?? null, JSON.stringify(ref?.ranges ?? [])],
+  enabled: !!ref && (!!law || !ownPending),
   staleTime: 10 * 60_000,
   queryFn: async (): Promise<{ norm: Norm; articles: Article[]; span: { first: Pick<Article, 'label' | 'num'>; last: Pick<Article, 'label' | 'num'> } | null }> => {
-    const law = lawByKey(ref!.law, own);
     if (!law) throw new Error('Lei indisponível.');
     const pick = async () => (await supabase.from('legal_norms').select('id, law_key, name, short_name, source_url, version, fetched_at, owner_id, license').eq('urn', law.urn).maybeSingle()).data as Norm | null;
     let norm = await pick();
@@ -106,7 +111,8 @@ export const useLawArticles = (ref: LawRef | null, own: LawEntry[] = []) => useQ
     }
     return { norm, articles: (data as Article[]).filter((a) => inRanges(ref!.ranges, a.num, a.suffix)), span };
   },
-});
+  });
+};
 
 export const useMarks = (articleIds: string[]) => useQuery({
   queryKey: ['marks', articleIds.join(',')],
