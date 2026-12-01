@@ -100,11 +100,15 @@ export function QuestionsPanel({ source, goal = 0, answered = 0, paged = false }
   }, [srcKey]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { void load(true); }, [load]);
   // Com uma por página, deixa as 2 seguintes prontas para abrir na hora: quem responde rápido não espera a busca a cada
-  // questão. Na tarefa, para de adiantar quando o que já veio basta para a meta (o aquecimento não conta para ela): dali em
-  // diante só busca se o estudante avançar. Com mais de uma por página, só carrega ao faltar questão na página.
+  // questão. Na tarefa, para de adiantar quando o que já veio basta para a meta (o aquecimento não conta para ela).
+  // Passada a meta, quem continua treinando quer ir direto: deixa 1 pronta (no máximo 1 comprada e não aberta quando ele
+  // parar). A busca da primeira extra sai já na resposta que fecha a meta, porque `answered` sobe nessa hora.
+  // Com mais de uma por página, só carrega ao faltar questão na página.
   const pending = queue.filter((x) => !x.warmupOf && !states[x.qid]?.result).length;
-  const enough = source.kind === 'task' && goal > 0 && answered + pending >= goal;
-  const ahead = pageSize > 1 || enough ? 0 : 2;
+  const isTask = source.kind === 'task' && goal > 0;
+  const past = isTask && answered >= goal;
+  const enough = isTask && answered + pending >= goal;
+  const ahead = pageSize > 1 ? 0 : past ? 1 : enough ? 0 : 2;
   needRef.current = idx + pageSize + ahead - queue.length;
   useEffect(() => { if (queue.length && queue.length < idx + pageSize + ahead && !reason) void load(); }, [idx, pageSize, ahead, queue.length, reason, load]);
 
