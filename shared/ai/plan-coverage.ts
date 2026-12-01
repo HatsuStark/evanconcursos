@@ -7,7 +7,7 @@ import { findLawRefs, inRanges, mergeLawRefs, rangesLabel, type ArticleRange, ty
 import { lawByKey, type LawEntry } from '../legal/registry.ts';
 
 // Artigo do texto oficial (legal_articles), na ordem da lei.
-export interface LawArticle { num: number; suffix: string; revoked: boolean }
+export interface LawArticle { num: number; suffix: string; revoked: boolean; heading?: string }
 // O que um tópico do edital pede de uma lei. ranges vazio = a lei inteira.
 export interface RequiredLaw { law: string; topic: number; ranges: ArticleRange[] }
 export interface ArticleGap { law: string; topic: number; ranges: ArticleRange[] }
@@ -101,13 +101,18 @@ export function fillArticleGaps<T extends { title: string; topics: number[]; ref
   for (const [i, byLaw] of [...add].sort((a, b) => a[0] - b[0])) {
     const s = sessions[i]!, before = s.title;
     let title = s.title, refs = s.refs ?? [], topics = [...s.topics];
+    let rebuild = false;
     for (const [law, { ranges, topics: ts }] of byLaw) {
       const sorted = [...ranges].sort((a, b) => a.from - b.from);
-      title = `${title}; ${cite(law)}, ${rangesLabel({ law, ranges: sorted })}`;
+      // Lei que a sessão já tinha: a citação dela é refeita com tudo (antes saía "Estatuto SP, arts. 11, 13 e 14; Lei SP
+      // 10.261/1968, arts. 1, 3, 4", a mesma lei duas vezes). Lei nova: vai no fim.
+      if (refs.some((r) => r.law === law && r.ranges.length)) rebuild = true;
+      else title = `${title}; ${cite(law)}, ${rangesLabel({ law, ranges: sorted })}`;
       refs = mergeLawRefs(refs, [{ law, ranges: sorted }]);
       topics = [...new Set([...topics, ...ts])].sort((a, b) => a - b);
       fixes.push({ index: i, law, ranges: sorted, before, after: '' });
     }
+    if (rebuild) title = titleWithRefs(s, refs, cite);
     // Título cabe em 200 caracteres (limite da IA e do banco é 300); os refs guardam a lista completa.
     sessions[i] = { ...s, title: title.slice(0, 200), refs, topics };
     for (const f of fixes) if (f.index === i) f.after = sessions[i]!.title;
@@ -121,3 +126,110 @@ export const lawCite = (key: string, extra: LawEntry[] = []) => {
   if (!law) return key;
   return new RegExp(law.match.source, 'i').test(law.short) ? law.short : law.name;
 };
+
+// ---------- artigos do edital: assunto e limite ----------
+// A IA dava nome à sessão pelo número dos artigos, sem saber do que tratam: os arts. 11, 13 e 14 do Estatuto paulista
+// (provimento e nomeação) viraram "Deveres e responsabilidades", e uma sessão dos arts. 241 a 251 (deveres, que o
+// edital não pedia) apareceu para completar. O prompt passa a levar o assunto oficial (título/capítulo da lei) de cada
+// artigo pedido, e a resposta é podada ao que o edital cita.
+
+// Últimos dois níveis do cabeçalho ("TÍTULO II — ... › CAPÍTULO II — Das Nomeações › SEÇÃO I — Das Formas de Nomeação"
+// → "CAPÍTULO II — Das Nomeações › SEÇÃO I — Das Formas de Nomeação"), sem espaços sobrando.
+const headingTail = (h = '') => h.split('›').map((x) => x.replace(/\s+/g, ' ').replace(/\s*[–—-]\s*$/, '').trim()).filter(Boolean).slice(-2).join(' › ');
+
+// Artigos vigentes pedidos de cada lei, sem repetir, na ordem da lei.
+function askedArticles(required: (RequiredLaw & { articles: LawArticle[] })[]) {
+  const by = new Map<string, LawArticle[]>();
+  for (const req of required) {
+    if (!req.ranges.length) continue;
+    const list = by.get(req.law) ?? [];
+    for (const a of req.articles) if (!a.revoked && inRanges(req.ranges, a.num, a.suffix) && !list.some((x) => x.num === a.num && x.suffix === a.suffix)) list.push(a);
+    by.set(req.law, list);
+  }
+  for (const list of by.values()) list.sort((a, b) => a.num - b.num || a.suffix.localeCompare(b.suffix));
+  return by;
+}
+
+// Artigos em faixas: vizinhos na lista e no número ("1, 3, 4, 11" → 1; 3 a 4; 11).
+function toRanges(list: LawArticle[]): ArticleRange[] {
+  const out: ArticleRange[] = [];
+  for (const a of list) {
+    const last = out.at(-1);
+    if (last && !a.suffix && !last.toSuffix && a.num === last.to + 1) { last.to = a.num; continue; }
+    out.push({ from: a.num, to: a.num, ...(a.suffix ? { fromSuffix: a.suffix, toSuffix: a.suffix } : {}) });
+  }
+  return out;
+}
+
+// Linhas para o prompt: "Lei SP 10.261/1968, arts. 11: CAPÍTULO I — Do Provimento". Artigos seguidos com o mesmo
+// assunto vão juntos. Só leis com artigos citados no edital (lei inteira: a escolha dos assuntos é da IA).
+export function editalArticleGuide(required: (RequiredLaw & { articles: LawArticle[] })[], cite: (law: string) => string, max = 150): string[] {
+  const lines: string[] = [];
+  for (const [law, list] of askedArticles(required)) {
+    let group: LawArticle[] = [], head = '';
+    const flush = () => { if (group.length) lines.push(`${cite(law)}, ${rangesLabel({ law, ranges: toRanges(group) })}: ${head || 'sem título na lei'}`); group = []; };
+    for (const a of list) {
+      const h = headingTail(a.heading);
+      if (h !== head) { flush(); head = h; }
+      group.push(a);
+    }
+    flush();
+  }
+  return lines.slice(0, max);
+}
+
+// Leis que o edital da matéria só cita com artigos enumerados (nenhum tópico pede a lei inteira ou um assunto dela sem
+// artigo): nelas, artigo fora da lista não entra em sessão.
+export function strictLaws(topics: string[], subject: string, extra: LawEntry[] = []): Set<string> {
+  const refs = topics.flatMap((t) => findLawRefs(t, subject, extra));
+  return new Set(refs.map((r) => r.law).filter((law) => refs.filter((r) => r.law === law).every((r) => r.ranges.length)));
+}
+
+// Título refeito: o assunto (antes dos dois-pontos; sem ele, a palavra-chave) e a citação de cada lei com os artigos em
+// ordem. Usado quando os artigos da sessão mudaram e a citação do título deixou de bater.
+function titleWithRefs(s: { title: string; keyword?: string }, refs: LawRef[], cite: (law: string) => string) {
+  const head = (/^(.{3,90}?):\s/.exec(s.title)?.[1] ?? s.keyword ?? '').trim();
+  // Faixas encostadas viram uma só ("1, 2 a 8, 9 a 29" → "1 a 29"); os refs continuam como estão.
+  const joined = (ranges: ArticleRange[]) => [...ranges].sort((a, b) => a.from - b.from || (a.fromSuffix ?? '').localeCompare(b.fromSuffix ?? ''))
+    .reduce<ArticleRange[]>((out, r) => {
+      const last = out.at(-1);
+      if (last && !last.toSuffix && !r.fromSuffix && r.from <= last.to + 1) out[out.length - 1] = { ...last, to: Math.max(last.to, r.to), ...(r.to > last.to && r.toSuffix ? { toSuffix: r.toSuffix } : {}) };
+      else out.push({ ...r });
+      return out;
+    }, []);
+  const cites = refs.filter((r) => r.ranges.length).map((r) => `${cite(r.law)}, ${rangesLabel({ law: r.law, ranges: joined(r.ranges) })}`).join('; ');
+  return (head && cites ? `${head}: ${cites}` : head || cites || s.title).slice(0, 200);
+}
+
+export interface TrimFix { index: number; law: string; before: string; after: string | null }
+
+// Poda os artigos que o edital não pede, nas leis de `strict` (com os artigos pedidos já lidos do banco). Sessão que só
+// tinha esses artigos sai (after null), desde que sobre outra; a que perdeu parte ganha o título refeito com os artigos
+// que ficaram. Os índices de `removed` são das sessões recebidas.
+export function trimToEdital<T extends { title: string; keyword?: string; refs?: LawRef[] | null }>(
+  list: T[], required: (RequiredLaw & { articles: LawArticle[] })[], strict: Set<string>, cite: (law: string) => string,
+): { sessions: T[]; removed: number[]; fixes: TrimFix[] } {
+  const asked = askedArticles(required);
+  const sessions = list.map((s) => ({ ...s }));
+  const fixes: TrimFix[] = [], removed: number[] = [];
+  sessions.forEach((s, i) => {
+    const refs = s.refs ?? [];
+    let changed = false;
+    const kept = refs.flatMap((r) => {
+      const allowed = asked.get(r.law);
+      if (!strict.has(r.law) || !allowed?.length || !r.ranges.length) return [r];
+      const ranges = toRanges(allowed.filter((a) => inRanges(r.ranges, a.num, a.suffix)));
+      if (rangesLabel({ law: r.law, ranges }) === rangesLabel(r)) return [r];
+      changed = true;
+      fixes.push({ index: i, law: r.law, before: s.title, after: null });
+      return ranges.length ? [{ law: r.law, ranges }] : [];
+    });
+    if (!changed) return;
+    if (!kept.length && refs.length) { removed.push(i); return; }
+    sessions[i] = { ...s, refs: kept, title: titleWithRefs(s, kept, cite) };
+    for (const f of fixes) if (f.index === i) f.after = sessions[i]!.title;
+  });
+  // Nunca esvazia a matéria: sem sessão sobrando, fica tudo como veio.
+  if (removed.length === sessions.length) return { sessions: list.map((s) => ({ ...s })), removed: [], fixes: [] };
+  return { sessions, removed, fixes };
+}

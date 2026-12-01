@@ -11,7 +11,7 @@ import { GeminiError, generateJson, type GeminiUsage } from '../../../shared/ai/
 import { aiLawRefs, findLawRefs, inRanges, type LawRef, mergeLawRefs, rangesLabel, rangesOrFilter, sessionLawRefs, storedLawRefs } from '../../../shared/legal/refs.ts';
 import { LAWS, lawByKey, type LawEntry } from '../../../shared/legal/registry.ts';
 import { contentNeed, DEEP_PREFIX, lawSessionParts, PRACTICE_PREFIX, type LawSize, mergeShortLawSessions, PLAN_PROMPT_VERSION, PlanInputs, PlanStrategy, repairSessions, sessionsJsonSchema, sessionsPrompt, strategyJsonSchema, strategyPrompt, SubjectSessions } from '../../../shared/ai/plan.ts';
-import { articleGaps, fillArticleGaps, lawCite, requiredLaws, type LawArticle, type RequiredLaw } from '../../../shared/ai/plan-coverage.ts';
+import { articleGaps, editalArticleGuide, fillArticleGaps, lawCite, requiredLaws, strictLaws, trimToEdital, type LawArticle, type RequiredLaw } from '../../../shared/ai/plan-coverage.ts';
 import { isOpenEnded } from '../../../shared/domain/rounds.ts';
 import { aiFor, defaultModel, keyFor } from '../_shared/ai.ts';
 import { adminClient, CORS, json, logUsage, requireUser } from '../_shared/http.ts';
@@ -56,7 +56,7 @@ async function requiredArticles(admin: ReturnType<typeof adminClient>, reqs: Req
     const law = lawByKey(req.law, own);
     const normId = law ? await ensureLaw(admin, law) : null;
     if (!normId) continue;
-    let q = admin.from('legal_articles').select('num, suffix, revoked').eq('norm_id', normId);
+    let q = admin.from('legal_articles').select('num, suffix, revoked, heading').eq('norm_id', normId);
     if (req.ranges.length) q = q.or(rangesOrFilter(req.ranges));
     const { data } = await q.order('ord').limit(1000);
     const articles = ((data ?? []) as LawArticle[]).filter((a) => inRanges(req.ranges, a.num, a.suffix));
@@ -142,6 +142,10 @@ Deno.serve(async (req) => {
       const own = await ownLaws(admin, auth.user.id);
       // "Constituição Estadual" e "Lei Orgânica Municipal", sem nome, são as do órgão do edital.
       const local = new Set(localNormsCited(topics.join('\n'), org).filter((l) => l.generic).map(localKey));
+      // Artigos que o edital pede, com o assunto oficial de cada um: vão no prompt (a IA nomeava a sessão pelo número) e
+      // conferem a resposta (artigo fora do edital sai; o que faltou entra).
+      const required = await requiredArticles(admin, requiredLaws(topics, subject.name, own), own);
+      const cite = (k: string) => lawCite(k, own);
       const ask = (m: string) => generateJson({
         apiKey: keyFor(m), model: m, schema: SubjectSessions, jsonSchema: sessionsJsonSchema(), temperature: 0.3,
         parts: [{ text: sessionsPrompt({
@@ -150,6 +154,7 @@ Deno.serve(async (req) => {
           minutesPerSession: int(body.minutes, 15, 960), topics, duties: notice.role_duties ?? '', otherRoles: notice.structure?.otherRoles ?? [],
           // Das normas achadas em editais (de todos), só as citadas nesta matéria; as enviadas pelo estudante, todas.
           laws: [...LAWS, ...own.filter((l) => l.urn.startsWith('upload:') || local.has(l.key) || new RegExp(l.match.source, 'i').test(topics.join('\n')))].map((l) => ({ key: l.key, name: l.name })),
+          articleGuide: editalArticleGuide(required, cite),
         }) }],
       });
       // Resposta sem sessões (o Haiku deixou vazia uma matéria sem tópicos na avaliação): o modelo padrão tenta de novo,
@@ -163,11 +168,19 @@ Deno.serve(async (req) => {
       usage = r.usage; latencyMs = r.latencyMs;
       // Sessão de lei quase vazia (artigos revogados ou só remissivos) é juntada à vizinha da mesma lei; repairSessions
       // divide a maior para manter as n sessões.
-      const sized = await Promise.all(r.data.sessions.map((x) => sessionRefs(admin, x, topics, subject.name, own)));
+      let sized = await Promise.all(r.data.sessions.map((x) => sessionRefs(admin, x, topics, subject.name, own)));
+      // Artigos que o edital não cita, nas leis que ele só cita por artigo, saem; sessão que fica sem nada sai junto.
+      const trimmed = trimToEdital(r.data.sessions.map((x, i) => ({ ...x, refs: sized[i]!.refs })), required, strictLaws(topics, subject.name, own), cite);
+      for (const i of new Set(trimmed.fixes.map((f) => f.index))) {
+        if (!trimmed.removed.includes(i)) sized[i] = { refs: trimmed.sessions[i]!.refs ?? [], size: await lawSize(admin, trimmed.sessions[i]!.refs ?? [], own) };
+      }
+      const keep = (_: unknown, i: number) => !trimmed.removed.includes(i);
+      const base = trimmed.sessions.filter(keep);
+      sized = sized.filter(keep);
       // Artigos do edital que nenhuma sessão pegou (lei citada inteira, buraco entre faixas) vão para a sessão mais
       // próxima da mesma lei, que é medida de novo: se crescer além de um dia, a divisão em partes abaixo cuida.
-      const gaps = articleGaps(await requiredArticles(admin, requiredLaws(topics, subject.name, own), own), sized);
-      const filled = fillArticleGaps(r.data.sessions.map((x, i) => ({ ...x, refs: sized[i]!.refs })), gaps, (k) => lawCite(k, own), { topicBase: 1 });
+      const gaps = articleGaps(required, sized);
+      const filled = fillArticleGaps(base.map((x, i) => ({ ...x, refs: sized[i]!.refs })), gaps, cite, { topicBase: 1 });
       for (const i of new Set(filled.fixes.map((f) => f.index))) sized[i] = { refs: filled.sessions[i]!.refs, size: await lawSize(admin, filled.sessions[i]!.refs, own) };
       const short = mergeShortLawSessions(filled.sessions.map(({ refs, ...x }) => ({ ...x, ...(refs.length ? { refs } : {}) })), sized.map((z) => z.size));
       const minutes = int(body.minutes, 15, 960);
@@ -179,6 +192,7 @@ Deno.serve(async (req) => {
       if (target > n) fixes.unshift(`sem prazo: ${target} sessões para o conteúdo (pedidas ${n})`);
       fixes.unshift(...short.merged.map((m) => `lei curta: ${m}`));
       fixes.unshift(...filled.fixes.map((f) => `artigos do edital: ${lawCite(f.law, own)}, ${rangesLabel(f)} em "${f.before}"`));
+      fixes.unshift(...trimmed.fixes.map((f) => (f.after ? `fora do edital: "${f.before}" virou "${f.after}"` : `fora do edital: "${f.before}" removida`)));
       await logUsage(admin, { ownerId: auth.user.id, operation, model: used, promptVersion: PLAN_PROMPT_VERSION, usage, latencyMs, status: 'ok' });
       return json(200, { sessions, fixes });
     }

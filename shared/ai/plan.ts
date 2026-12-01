@@ -12,7 +12,9 @@ import { citedArticleCount, mergeLawRefs, rangesLabel, type ArticleRange, type L
 // plan-v6: a IA avalia o esforço de cada sessão (days, 1 a 3) pelo volume e pela dificuldade, e o app usa isso para dar
 // os dias das sessões sem lei (antes contava tópicos: um tópico com 30 subitens pesava igual a "Crase."). A estratégia
 // recebe o tamanho do conteúdo de cada matéria, não só o número de tópicos.
-export const PLAN_PROMPT_VERSION = 'plan-v6';
+// plan-v7: o prompt leva o assunto oficial (título/capítulo) de cada artigo citado no edital, e a resposta é podada ao
+// que o edital enumera (trimToEdital).
+export const PLAN_PROMPT_VERSION = 'plan-v7';
 
 // ---------- questionário ----------
 export const PlanInputs = z.object({
@@ -81,7 +83,7 @@ export const SubjectSessions = z.object({
 export type SubjectSessions = z.infer<typeof SubjectSessions>;
 export const sessionsJsonSchema = () => z.toJSONSchema(SubjectSessions, { target: 'draft-7' });
 
-export function sessionsPrompt(p: { role: string; board: string; profile: string; subject: string; level: number; questions: number; focus: string; n: number; minutesPerSession: number; topics: string[]; duties?: string; otherRoles?: string[]; laws?: { key: string; name: string }[] }) {
+export function sessionsPrompt(p: { role: string; board: string; profile: string; subject: string; level: number; questions: number; focus: string; n: number; minutesPerSession: number; topics: string[]; duties?: string; otherRoles?: string[]; laws?: { key: string; name: string }[]; articleGuide?: string[] }) {
   return `Você é professor de cursinho para concursos públicos brasileiros.
 Concurso: ${p.role || 'não informado'}${p.board ? `, banca ${p.board}` : ''}.
 ${roleContext(p.role, p.duties, p.otherRoles)}
@@ -102,7 +104,10 @@ Regras:
 - keyword: o assunto em 1 a 4 palavras, como se busca em sites de questões (ex.: "inquérito policial").
 - laws: para cada lei da lista abaixo que a sessão estuda, o código e TODOS os artigos dela na sessão, os mesmos do título, só os números (sem incisos nem parágrafos: "arts. 196, XX, 282, § 1º" vira "196, 282"; intervalo com "a": "1º a 4º"). Norma fora da lista ou sessão sem artigos de lei: não inclua.
 Leis (código | nome):
-${(p.laws ?? []).map((l) => `${l.key} | ${l.name}`).join('\n') || 'nenhuma'}
+${(p.laws ?? []).map((l) => `${l.key} | ${l.name}`).join('\n') || 'nenhuma'}${p.articleGuide?.length ? `
+Assunto oficial dos artigos que o edital cita (título, capítulo ou seção da lei onde cada um está):
+${p.articleGuide.join('\n')}
+- Agrupe os artigos pelo assunto real deles, conforme a lista acima, e nomeie a sessão por esse assunto (nunca pelo que o número sugere). Quando o edital enumera os artigos de uma lei, a sessão traz só esses: não acrescente artigos que o edital não cita.` : ''}
 - Não inclua nada fora do conteúdo programático.`;
 }
 

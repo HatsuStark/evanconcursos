@@ -61,13 +61,13 @@ describe('cobertura de artigos do cronograma', () => {
       { law: 'CPC', topic: 0, ranges: [{ from: 233, to: 237 }] },
       { law: 'L12153', topic: 2, ranges: [{ from: 1, to: 1 }, { from: 9, to: 29 }] },
     ], (k) => lawCite(k));
-    expect(sessions[0]!.title).toBe('Prazos: CPC, arts. 218 a 232; CPC, arts. 233 a 237');
+    expect(sessions[0]!.title).toBe('Prazos: CPC, arts. 218 a 237');
     expect(sessions[0]!.refs).toEqual([{ law: 'CPC', ranges: [{ from: 218, to: 232 }, { from: 233, to: 237 }] }]);
     expect(sessions[1]).toEqual(list[1]);
-    expect(sessions[2]!.title).toBe('Juizados da Fazenda: Lei 12.153, arts. 2º a 8º; Lei 12.153/09, arts. 1, 9 a 29');
+    expect(sessions[2]!.title).toBe('Juizados da Fazenda: Lei 12.153/09, arts. 1 a 29');
     expect(fixes.map((f) => f.index)).toEqual([0, 2]);
     // O título novo continua apontando os mesmos artigos.
-    expect(findLawRefs(sessions[2]!.title)[0]!.ranges).toEqual(expect.arrayContaining([{ from: 1, to: 1 }, { from: 9, to: 29 }]));
+    expect(findLawRefs(sessions[2]!.title)[0]!.ranges).toEqual([{ from: 1, to: 29 }]);
   });
 
   it('respeita as sessões aceitas (ex.: já estudadas ficam de fora) e cai no tópico quando não há sessão da lei', () => {
