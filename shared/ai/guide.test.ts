@@ -6,7 +6,7 @@ const base = { depth: 'completa' as const, subject: 'Direito Penal', banca: 'VUN
 
 const question = (assunto: string, enunciado = 'Enunciado'): BoardQuestion => ({ assunto, ano: 2024, enunciado, alternativas: ['A) um', 'B) dois'] });
 const guide: Guide = {
-  titulo: 'T', introducao: 'I', objetivos: [], esquema: [], secoes: [{ titulo: 'S', prioridade: 'alta', texto: 'X', exemplos: [], como_banca_cobra: 'Cobra a letra do art. 999 do CP.' }],
+  titulo: 'T', introducao: 'I', objetivos: [], esquema: [], secoes: [{ titulo: 'S', prioridade: 'alta', texto: 'X', exemplos: [], casos: [], como_banca_cobra: 'Cobra a letra do art. 999 do CP.' }],
   quadros: [], legislacao: [], memorizar: [], mnemonicos: [], gatilhos: [], pontos_banca: [], pegadinhas: [], resumo: [], questoes: [], perguntas: [], depende_legislacao: false,
 };
 const promptBase = { depth: 'completa' as const, banca: 'VUNESP', cargo: 'Escrevente', subject: 'Direito Penal', title: 'Peculato', topics: ['Peculato'], law: [] };
@@ -114,7 +114,7 @@ describe('revisão curta', () => {
   const many = <T,>(n: number, f: (i: number) => T) => Array.from({ length: n }, (_, i) => f(i));
   const big: Guide = {
     ...guide, objetivos: many(5, String), esquema: many(6, (i) => ({ topico: String(i), itens: ['a'] })),
-    secoes: many(5, (i) => ({ titulo: String(i), prioridade: 'alta' as const, texto: 'p1\n\np2\n\np3', exemplos: ['e1', 'e2'], como_banca_cobra: '' })),
+    secoes: many(5, (i) => ({ titulo: String(i), prioridade: 'alta' as const, texto: 'p1\n\np2\n\np3', exemplos: ['e1', 'e2'], casos: [], como_banca_cobra: '' })),
     quadros: many(2, () => ({ titulo: 'q', colunas: ['a', 'b'], linhas: [] })), legislacao: many(6, (i) => ({ ref: String(i), comentario: 'c' })),
     memorizar: many(12, String), pontos_banca: many(7, String), pegadinhas: many(7, String), resumo: many(12, String),
     questoes: many(5, () => ({ enunciado: 'e', alternativas: [], gabarito: 'C', comentario: 'c' })), perguntas: many(6, () => ({ pergunta: 'p', resposta: 'r' })),
@@ -171,8 +171,8 @@ describe('apostila em duas partes', () => {
   const text = {
     titulo: 'Citação', introducao: 'i', objetivos: [], esquema: [], quadros: [], legislacao: [],
     secoes: [
-      { titulo: 'Citação pessoal', prioridade: 'alta' as const, texto: 'O oficial entrega o mandado ao réu.', exemplos: [] },
-      { titulo: 'Citação por hora certa', prioridade: 'media' as const, texto: 'Quando o réu se oculta, o oficial marca hora.', exemplos: [] },
+      { titulo: 'Citação pessoal', prioridade: 'alta' as const, texto: 'O oficial entrega o mandado ao réu.', exemplos: [], casos: [] },
+      { titulo: 'Citação por hora certa', prioridade: 'media' as const, texto: 'Quando o réu se oculta, o oficial marca hora.', exemplos: [], casos: [] },
     ],
   };
   const practice = { memorizar: ['m'], pontos_banca: [], pegadinhas: ['p'], resumo: [], questoes: [], perguntas: [], depende_legislacao: false,

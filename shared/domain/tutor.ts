@@ -34,7 +34,8 @@ export interface TutorQuestion {
   alternativas: string[]; // múltipla: as opções; ordenação: os itens NA ORDEM CORRETA; demais: []
   gabarito: string;       // múltipla: letra; certo/errado: C ou E; lacuna/curta: resposta esperada; ordenação: ''
   aceitas: string[];      // lacuna/curta: outras formas aceitas da resposta
-  dica: string;
+  dica?: string;          // aulas até tutor-v6: pista; as novas trazem `relembrar`
+  relembrar?: string;     // a regra que a pergunta cobra, em 2 ou 3 frases (vazio se o revisor viu que entregava a resposta)
   explicacao: string;
   erros: string[];        // múltipla: por que cada alternativa está errada ('' na correta)
   distratores?: string[]; // lacuna/curta: respostas erradas plausíveis, para responder escolhendo (aulas antigas não têm)

@@ -1,7 +1,8 @@
 import { BookOpen, GalleryHorizontal, Info, CheckCircle2, Headphones, Landmark, Printer, Sparkles } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { dropHotDisclaimer } from '../../../shared/ai/hot.ts';
 import { missingMark, splitMarks } from '../../../shared/ai/marks.ts';
+import { CASE_LABEL, type GuideCase } from '../../../shared/ai/guide-cases.ts';
 import { MindMap } from './MindMap.tsx';
 import { ReviewCards } from './ReviewCards.tsx';
 import { allReviewCards } from '../../../shared/domain/review-cards.ts';
@@ -14,7 +15,7 @@ import { VoiceBar } from './VoiceBar.tsx';
 // Objetivos, esquema, prioridade, quadros, memorizar e questões vêm da guide-v4; apostilas antigas não os têm.
 interface GuideContent {
   titulo: string; introducao: string; objetivos?: string[]; esquema?: { topico: string; itens: string[] }[];
-  secoes: { titulo: string; prioridade?: 'alta' | 'media' | 'baixa'; texto: string; exemplos: string[]; como_banca_cobra?: string }[];
+  secoes: { titulo: string; prioridade?: 'alta' | 'media' | 'baixa'; texto: string; exemplos: string[]; casos?: GuideCase[]; como_banca_cobra?: string }[];
   quadros?: { titulo: string; colunas: string[]; linhas: string[][] }[];
   legislacao: { ref: string; comentario: string }[];
   memorizar?: string[]; pontos_banca: string[]; pegadinhas: string[]; resumo: string[];
@@ -84,6 +85,24 @@ const Marked = ({ text }: { text: string }) => <>{splitMarks(text).map((p, i) =>
 // Apostilas gravadas antes da marca: questão que fala em termo destacado sem nenhum marcado não tem como ser respondida.
 const fixQuestions = <Q extends { enunciado: string }>(qs?: Q[]) => (qs ?? []).filter((q) => !missingMark(q.enunciado));
 
+// Caso no meio do texto: o aluno escolhe antes de ver a resposta. Na impressão, a resposta já aparece.
+function CaseCard({ c, chosen, onChoose, cite }: { c: GuideCase; chosen: number | undefined; onChoose: (i: number) => void; cite: (s: string) => ReactNode }) {
+  const done = chosen !== undefined;
+  return (
+    <aside className={'guide-case ' + c.tipo}>
+      <span className="guide-case-tag">{CASE_LABEL[c.tipo]}</span>
+      <p><Marked text={c.enunciado} /></p>
+      <div className="guide-options no-print">
+        {c.opcoes.map((o, i) => (
+          <button key={i} className={'guide-option' + (done ? (i === c.correta ? ' right' : i === chosen ? ' wrong' : '') : '')} disabled={done} onClick={() => onChoose(i)}>{o}</button>
+        ))}
+      </div>
+      {done && <p className="guide-case-a">{chosen === c.correta ? 'Isso mesmo. ' : `Resposta: ${c.opcoes[c.correta]}. `}{cite(c.explicacao)}</p>}
+      <p className="guide-case-a print-only">Resposta: {c.opcoes[c.correta]}. {c.explicacao}</p>
+    </aside>
+  );
+}
+
 // Apostila da sessão: completa ou revisão curta, gerada pela IA a partir do edital e da lei seca oficial.
 export function GuidePanel({ taskId, hasSession, initialDepth = 'completa', onGoQuestions }: { taskId: string; hasSession: boolean; initialDepth?: 'completa' | 'revisao' | 'aprofundamento'; onGoQuestions?: () => void }) {
   const [depth, setDepth] = useState(initialDepth);
@@ -93,6 +112,7 @@ export function GuidePanel({ taskId, hasSession, initialDepth = 'completa', onGo
   const [error, setError] = useState('');
   const [open, setOpen] = useState<number | null>(null);
   const [shown, setShown] = useState<Record<number, string>>({}); // questão de fixação → alternativa escolhida
+  const [picked, setPicked] = useState<Record<string, number>>({}); // caso ("seção-caso") → opção escolhida
 
   // Trocar de profundidade ou sair da aba cancela a espera; a apostila continua sendo gerada no servidor.
   const loadId = useRef(0);
@@ -209,7 +229,13 @@ export function GuidePanel({ taskId, hasSession, initialDepth = 'completa', onGo
             <section key={i} {...reading(`s${i}`)}>
               <h3>{s.titulo}{s.prioridade === 'alta' && <span className="badge orange" style={{ marginLeft: 8, verticalAlign: 2 }}>cai muito</span>}</h3>
               {g.pendentes?.includes(i) && !s.texto && <p className="muted small" style={{ display: 'flex', gap: 8, alignItems: 'center' }}><span className="spinner" /> Escrevendo esta seção…</p>}
-              {paragraphs(s.texto).map((p, j) => <p key={j}>{cite(p)}</p>)}
+              {/* Cada caso logo depois do parágrafo com a regra que ele aplica. */}
+              {paragraphs(s.texto).map((p, j) => (
+                <Fragment key={j}>
+                  <p>{cite(p)}</p>
+                  {(s.casos ?? []).map((c, k) => (c.apos === j + 1 ? <CaseCard key={k} c={c} cite={cite} chosen={picked[`${i}-${k}`]} onChoose={(o) => setPicked((x) => ({ ...x, [`${i}-${k}`]: o }))} /> : null))}
+                </Fragment>
+              ))}
               {!!s.exemplos.length && <div className="guide-examples">{s.exemplos.map((e, j) => <p key={j}><b>Exemplo:</b> {cite(e)}</p>)}</div>}
               {s.como_banca_cobra && g.perfil_banca && (
                 <aside className="guide-board">

@@ -134,7 +134,9 @@ export function TutorQuestionCard({ q, concept, subject, lessonKey, taskId, pool
           <ol>{roadmap.map((s, i) => <li key={i}>{s}</li>)}</ol>
         </details>
       )}
-      {hint && !result && <div className="tutor-aside"><Lightbulb size={16} /> <span>{q.dica}</span></div>}
+      {hint && !result && (q.relembrar
+        ? <div className="tutor-aside"><BookOpen size={16} /> <span>{q.relembrar}</span></div>
+        : q.dica && <div className="tutor-aside"><Lightbulb size={16} /> <span>{q.dica}</span></div>)}
       {explained && !result && concept && <div className="tutor-aside"><HelpCircle size={16} /> <span>{concept.explicacao}</span></div>}
 
       {q.formato === 'multipla' && (
@@ -209,8 +211,10 @@ export function TutorQuestionCard({ q, concept, subject, lessonKey, taskId, pool
 
       {!result && (
         <div className="tutor-help">
-          {help && !hint && q.dica && <button className="btn ghost sm" onClick={() => setHint(true)}><Lightbulb size={15} /> Preciso de uma dica</button>}
-          {help && !explained && concept?.explicacao && <button className="btn ghost sm" onClick={() => setExplained(true)}><HelpCircle size={15} /> Explicação breve</button>}
+          {/* Aulas novas: um botão só, com a regra que a pergunta cobra. As antigas mantêm a dica e a explicação breve. */}
+          {help && !hint && q.relembrar && <button className="btn ghost sm" onClick={() => setHint(true)}><BookOpen size={15} /> Relembrar o conceito</button>}
+          {help && !hint && !q.relembrar && q.dica && <button className="btn ghost sm" onClick={() => setHint(true)}><Lightbulb size={15} /> Preciso de uma dica</button>}
+          {help && !explained && !q.relembrar && concept?.explicacao && <button className="btn ghost sm" onClick={() => setExplained(true)}><HelpCircle size={15} /> Explicação breve</button>}
           <button className="btn ghost sm" disabled={busy} onClick={() => finish({ correct: false, response: '' }, true)}><MessageCircleQuestion size={15} /> Não sei</button>
           {!help && <span className="faint small">{q.etapa === 'diagnostico' ? 'Sem problema errar aqui: é para ajustar a aula ao que você já sabe.' : q.etapa === 'desafio' ? 'Nível das questões mais difíceis da banca, sem pistas.' : 'Sem pistas nesta etapa: tente lembrar.'}</span>}
         </div>
@@ -238,8 +242,10 @@ export function TutorQuestionCard({ q, concept, subject, lessonKey, taskId, pool
             {!result.correct && <p><b>Resposta:</b> {expected}</p>}
             {result.comment && <p>{result.comment}</p>}
             {wrongWhy && <p><b>Por que a {result.response} não serve:</b> {wrongWhy}</p>}
+            {/* No erro, primeiro a regra (o que fica para as próximas), depois o porquê desta pergunta. */}
+            {!result.correct && q.relembrar && <p className="tutor-rule"><BookOpen size={15} /> <b>A regra:</b> {q.relembrar}</p>}
             <p><Marked text={q.explicacao} /></p>
-            {!result.correct && concept?.explicacao && concept.explicacao !== q.explicacao && <p className="muted">{concept.explicacao}</p>}
+            {!result.correct && !q.relembrar && concept?.explicacao && concept.explicacao !== q.explicacao && <p className="muted">{concept.explicacao}</p>}
             {!result.correct && concept && <ConceptVisuals concept={concept} />}
             {other && concept?.outro_jeito && <p><b>De outro jeito:</b> {concept.outro_jeito}</p>}
             {concept?.base && <p className="faint small">Base: {concept.base}</p>}

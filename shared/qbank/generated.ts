@@ -4,6 +4,7 @@
 // erros, explicação e comentários funcionam igual, e são reaproveitadas entre estudantes com o mesmo tema.
 import { z } from 'zod';
 import { MARK_RULE, marksToHtml, missingMark } from '../ai/marks.ts';
+import { casesText, type GuideCase } from '../ai/guide-cases.ts';
 import { unverifiedPrecedents, type Court, type PrecedentKind } from '../legal/juris.ts';
 import { normalizeText } from '../ai/notice.ts';
 import { roleContext } from '../ai/plan.ts';
@@ -136,9 +137,9 @@ const RECIPES: Record<ThemeKind, string> = {
 
 // Texto da apostila da sessão que serve de base às questões: seções, quadros, o que memorizar e as pegadinhas.
 export function guideDigest(g: unknown, max = 6000): string {
-  const c = (g ?? {}) as { secoes?: { titulo?: string; texto?: string; exemplos?: string[] }[]; quadros?: { titulo?: string; colunas?: string[]; linhas?: string[][] }[]; memorizar?: string[]; pegadinhas?: string[] };
+  const c = (g ?? {}) as { secoes?: { titulo?: string; texto?: string; exemplos?: string[]; casos?: GuideCase[] }[]; quadros?: { titulo?: string; colunas?: string[]; linhas?: string[][] }[]; memorizar?: string[]; pegadinhas?: string[] };
   const parts = [
-    ...(c.secoes ?? []).map((x) => `${x.titulo ?? ''}: ${x.texto ?? ''}${x.exemplos?.length ? ` Exemplos: ${x.exemplos.join(' | ')}` : ''}`),
+    ...(c.secoes ?? []).map((x) => `${x.titulo ?? ''}: ${x.texto ?? ''}${x.exemplos?.length ? ` Exemplos: ${x.exemplos.join(' | ')}` : ''}${x.casos?.length ? ` Casos: ${casesText(x.casos).join(' | ')}` : ''}`),
     ...(c.quadros ?? []).map((q) => `${q.titulo ?? ''}: ${[q.colunas ?? [], ...(q.linhas ?? [])].map((l) => l.join(' / ')).join('; ')}`),
     c.memorizar?.length ? `Memorizar: ${c.memorizar.join('; ')}` : '',
     c.pegadinhas?.length ? `Pegadinhas: ${c.pegadinhas.join('; ')}` : '',

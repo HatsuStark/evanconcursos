@@ -12,7 +12,7 @@ import { LETTERS, matchesText, type ConceptScheme, type TutorConcept, type Tutor
 // v5: mnemônico e esquema visual (comparação ou passos) por conceito.
 // v6: etapa de desafio (3 perguntas difíceis no nível da banca, para quem está indo bem) e verificação final mais exigente
 // (casos e comparações, nada de definição): nas aulas v5, 9 em 10 acertos de primeira até na verificação final.
-export const TUTOR_PROMPT_VERSION = 'tutor-v6';
+export const TUTOR_PROMPT_VERSION = 'tutor-v7';
 export const TUTOR_REVIEW_VERSION = 'tutor-review-v3';
 export const TUTOR_GRADE_VERSION = 'tutor-grade-v1';
 export const TUTOR_PICK_VERSION = 'tutor-pick-v1';
@@ -67,7 +67,7 @@ const Questao = z.object({
   alternativas: z.array(z.string()).describe('multipla: 4 ou 5 opções, sem letra no início; ordenacao: 3 a 6 itens NA ORDEM CORRETA; demais: vazio.'),
   gabarito: z.string().describe('multipla: letra (A, B…); certo_errado: "C" ou "E"; lacuna/curta: a resposta esperada, curta; ordenacao: vazio.'),
   aceitas: z.array(z.string()).describe('lacuna/curta: outras formas corretas de escrever a resposta (sinônimos, siglas); demais: vazio.'),
-  dica: z.string().describe('Pista que faz pensar, sem entregar a resposta.'),
+  relembrar: z.string().describe('A regra que a pergunta cobra, em 2 ou 3 frases simples, para o candidato que pedir para relembrar o conceito: enuncia a regra sem aplicá-la ao caso do enunciado e sem apontar alternativa, C/E ou a palavra da lacuna.'),
   explicacao: z.string().describe('Por que o gabarito está certo, em até 4 frases, citando a base quando houver.'),
   erros: z.array(z.string()).describe('multipla: para cada alternativa, na mesma ordem, por que está errada (vazio na correta); demais: vazio.'),
   distratores: z.array(z.string()).describe('lacuna/curta: 3 respostas ERRADAS plausíveis, do mesmo tipo e tamanho da correta (termos que o candidato confunde); demais: vazio.'),
@@ -89,7 +89,10 @@ export const TutorPractice = TutorQuestions.extend({ exemplo: Exemplo });
 export type TutorPractice = z.infer<typeof TutorPractice>;
 
 export const TutorVerdicts = z.object({
-  avaliacoes: z.array(z.object({ id: z.string(), aprovada: z.boolean(), motivo: z.string() })),
+  avaliacoes: z.array(z.object({
+    id: z.string(), aprovada: z.boolean(), motivo: z.string(),
+    relembrar_ruim: z.boolean().describe('true se o "Relembrar" tem regra errada, contradiz o gabarito ou aponta a resposta explicitamente.'),
+  })),
 });
 export type TutorVerdicts = z.infer<typeof TutorVerdicts>;
 
@@ -200,8 +203,8 @@ Distratores e afirmações:
 const QUESTION_RULES = (p: TutorInput) => `Regras de qualidade:
 - Uma única resposta correta, sem ambiguidade; o enunciado não entrega a resposta.
 - Perguntas sobre o mesmo conceito precisam ter formulações realmente diferentes (outro ângulo, outro caso), nunca a mesma frase trocando palavras.
-- dica aponta a regra ou o raciocínio a usar (ex.: "pense em quem tem a competência"), sem sinônimo nem pedaço da resposta.
-- explicacao começa pelo porquê do gabarito e termina com a confusão que a pergunta testou, em até 4 frases.
+- relembrar: o resumo da regra por trás da pergunta, em 2 ou 3 frases, como o professor relembraria no quadro: concreto, com o nome técnico e o que ele faz ("O Pincel de Formatação copia só a formatação, não o texto: um clique aplica uma vez; dois cliques deixam a ferramenta presa para várias aplicações."). Nada de frase vaga ("determinadas ferramentas", "teclas específicas", "há opções"): quem pede quer reaprender a regra (acerto depois de relembrar não conta como domínio, então a regra pode levar à resposta). Só não faz o trabalho por ele: não aplica a regra ao caso do enunciado, não aponta alternativa nem diz se a afirmação é certa ou errada.
+- explicacao começa pelo porquê do gabarito e termina com a confusão que a pergunta testou, em até 4 frases. explicacao e erros nunca citam letras de alternativas ("a alternativa D"): as alternativas são embaralhadas antes de chegar ao candidato; cite o conteúdo da opção.
 - lacuna e curta: aceitas traz as variações corretas (sinônimo, sigla, com ou sem artigo).
 ${SOURCE_RULES(p)}
 - Sem markdown e sem letras ("A)") no início das alternativas.
@@ -228,7 +231,7 @@ Monte agora SÓ as de reforço (ids r1…):
     : `Monte agora SÓ estas perguntas (ids a1…, x1…, f1…, z1…):
 - aplicacao: 3 ou 4 perguntas (ids a1…) que exijam interpretar, comparar conceitos, aplicar regras e analisar situações práticas, no estilo da ${p.banca || 'banca'}.
 - fixacao: 1 pergunta por conceito (${n} no total, ids f1…), com formulação diferente das anteriores, para recuperar da memória sem pista: pelo menos metade em curta ou lacuna; o resto em certo_errado.
-- desafio: 3 perguntas DIFÍCEIS (ids x1, x2, x3), para o candidato que acertou quase tudo até aqui; só ele as vê. Nível das questões mais difíceis da ${p.banca || 'banca'}: (1) a exceção ou o detalhe que a banca usa como pegadinha, numa situação em que a regra geral parece se aplicar; (2) um caso que exija combinar dois conceitos para chegar à resposta (conceito = o principal); (3) multipla com distratores muito plausíveis, cada um sendo a resposta certa de um caso vizinho. Nada de definição, nada que se resolva só reconhecendo um termo. Sem dica útil (dica vazia ou só o caminho geral).
+- desafio: 3 perguntas DIFÍCEIS (ids x1, x2, x3), para o candidato que acertou quase tudo até aqui; só ele as vê. Nível das questões mais difíceis da ${p.banca || 'banca'}: (1) a exceção ou o detalhe que a banca usa como pegadinha, numa situação em que a regra geral parece se aplicar; (2) um caso que exija combinar dois conceitos para chegar à resposta (conceito = o principal); (3) multipla com distratores muito plausíveis, cada um sendo a resposta certa de um caso vizinho. Nada de definição, nada que se resolva só reconhecendo um termo.
 - final: 4 a 6 perguntas (ids z1…) cobrindo os conceitos mais importantes, sem pistas, no nível e no estilo da prova da ${p.banca || 'banca'}: pelo menos metade em situação-problema ou comparação de conceitos, nenhuma de definição pura, distratores que confundam quem estudou pela metade. Não repita o ângulo das perguntas de desafio.
 - exemplo: um exemplo resolvido, mostrado antes da aplicação. Escolha o conceito mais cobrado em casos práticos, monte um caso concreto e resolva em 3 a 5 passos. As perguntas dos passos são genéricas e formam um roteiro que o candidato reaproveita nas perguntas de aplicação; o caso não pode ser igual a nenhuma delas.`;
   return `Você é professor especialista em concursos públicos brasileiros e está ensinando o tema por meio de perguntas.
@@ -246,6 +249,7 @@ const questionText = (q: TutorQuestion) => [
   q.formato === 'ordenacao' ? '' : `Gabarito: ${q.gabarito}${q.aceitas.length ? ` (também: ${q.aceitas.join('; ')})` : ''}`,
   ...(q.distratores?.length ? [`Opções erradas: ${q.distratores.join('; ')}`] : []),
   `Explicação: ${q.explicacao}`,
+  q.relembrar ? `Relembrar: ${q.relembrar}` : '',
 ].filter(Boolean).join('\n');
 
 // Segunda leitura, como revisor de banca: reprova o que não deveria chegar ao estudante.
@@ -257,11 +261,12 @@ ${context(p)}
 Reprove (aprovada: false) a pergunta que tiver QUALQUER destes problemas:
 - gabarito errado, discutível ou desatualizado; mais de uma alternativa defensável; lacuna ou resposta curta com outra resposta correta que não esteja entre as aceitas;
 - opção errada (distrator) que também esteja correta ou seja sinônimo da resposta;
-- afirmação de certo/errado que dependa de interpretação, ou cujo erro seja só de português; dica que entregue a resposta;
+- afirmação de certo/errado que dependa de interpretação, ou cujo erro seja só de português;
 - contradição com os trechos de lei fornecidos, ou cita artigo, lei, súmula ou jurisprudência que não está nos trechos;
 - enunciado ambíguo, confuso ou que entrega a resposta; explicação que não sustenta o gabarito;
 - fora do tema da sessão.
 ${example ? '- no exemplo resolvido (id "ex"): passo com regra errada, conclusão que não decorre dos passos, ou citação fora dos trechos;\n' : ''}Aprove o que estiver correto, mesmo que simples. motivo: uma frase (vazio se aprovada).
+relembrar_ruim: true quando o "Relembrar" traz regra errada ou que contradiz o gabarito, ou aponta a resposta explicitamente (cita a alternativa, diz que a afirmação é certa ou errada, ou aplica a regra ao caso do enunciado até a conclusão). Uma regra correta que ajuda a chegar à resposta é o objetivo dele: false. Isso não reprova a pergunta. No exemplo resolvido, false.
 Perguntas:
 ${questions.map(questionText).join('\n\n')}${example ? `\n\n${exampleText(example)}` : ''}`.replace(/\n{2,}/g, '\n');
 }
@@ -296,7 +301,7 @@ Conceitos (id — matéria — nome: ideia central [base]; perguntas já vistas,
 ${concepts.map((c) => `${c.id} — ${c.subject}${c.banca ? ` (banca ${c.banca})` : ''} — ${c.nome}: ${c.essencial}${c.base ? ` [${c.base}]` : ''}${c.level === 'atencao' ? ' (o candidato tem dificuldade aqui: cobre o ponto central)' : ''}${c.recent.length ? `\n   já vistas: ${c.recent.slice(-5).map((r) => `"${r.slice(0, 160)}"`).join(' | ')}` : ''}`).join('\n')}
 Monte exatamente uma pergunta por conceito (id da pergunta = "v" + número; conceito = id do conceito; etapa "revisao"), com formulação e ângulo diferentes das já vistas (outro caso, o inverso da regra, a exceção). Varie os formatos entre os conceitos e prefira os que exigem lembrar (curta, lacuna, certo_errado). Distratores de multipla representam confusões reais; afirmação errada de certo_errado erra em um ponto só e relevante.
 Formatos: multipla (4 ou 5 alternativas, "erros" por alternativa), certo_errado (gabarito C ou E), lacuna (frase com "___"), curta (resposta de até 8 palavras), ordenacao (itens na ordem correta). Lacuna e curta trazem 3 distratores (respostas erradas plausíveis, do mesmo tipo e tamanho).
-Regras: uma única resposta correta; a pergunta não entrega a resposta; dica faz pensar; explicacao em até 4 frases. ${law.length ? 'Cite artigos SOMENTE dos trechos fornecidos.' : 'Não cite números de artigos.'} Não cite jurisprudência nem doutrina; não invente leis, prazos ou números. Sem markdown. ${MARK_RULE}`.replace(/\n{2,}/g, '\n');
+Regras: uma única resposta correta; a pergunta não entrega a resposta; relembrar resume em 2 ou 3 frases concretas a regra cobrada, sem resolver a pergunta; explicacao em até 4 frases, sem citar letras de alternativas (elas são embaralhadas). ${law.length ? 'Cite artigos SOMENTE dos trechos fornecidos.' : 'Não cite números de artigos.'} Não cite jurisprudência nem doutrina; não invente leis, prazos ou números. Sem markdown. ${MARK_RULE}`.replace(/\n{2,}/g, '\n');
 }
 
 // ---------- Verificações sem IA ----------
@@ -366,7 +371,7 @@ export function cleanQuestions(questions: TutorQuestion[], o: { concepts: Pick<T
     const problem = structureProblem(q, ids) ?? (missingMark(q.enunciado) ? 'destaque sem marcação' : null);
     if (problem) { dropped.push({ id: q.id, motivo: problem }); continue; }
     if (q.formato === 'multipla' && o.shuffle !== false) Object.assign(q, shuffleOptions(q));
-    const text = [q.enunciado, ...q.alternativas, q.gabarito, q.dica, q.explicacao, ...q.erros].join('\n');
+    const text = [q.enunciado, ...q.alternativas, q.gabarito, q.dica ?? '', q.relembrar ?? '', q.explicacao, ...q.erros].join('\n');
     const bad = unverifiedLawRefs(text, o.provided, o.subject, o.extra ?? []);
     if (bad.length) { dropped.push({ id: q.id, motivo: `cita ${bad.slice(0, 2).join(', ')} fora das fontes` }); continue; }
     if (seen.some((s) => s.id === q.id || similarity(s.enunciado, q.enunciado) >= NEAR_DUPLICATE)) { dropped.push({ id: q.id, motivo: 'repetida' }); continue; }
@@ -425,7 +430,9 @@ export function cleanExample(e: WorkedExample | null | undefined, o: { concepts:
 export const applyVerdicts = (qs: TutorQuestion[], v: TutorVerdicts | null) => {
   if (!v) return qs;
   const rejected = new Set(v.avaliacoes.filter((a) => !a.aprovada).map((a) => a.id));
-  return qs.filter((q) => !rejected.has(q.id));
+  // Resumo errado ou que aponta a resposta sai; a pergunta fica (sem o botão de relembrar).
+  const gives = new Set(v.avaliacoes.filter((a) => a.relembrar_ruim).map((a) => a.id));
+  return qs.filter((q) => !rejected.has(q.id)).map((q) => (gives.has(q.id) && q.relembrar ? { ...q, relembrar: '' } : q));
 };
 
 // Aula mínima: sem diagnóstico ou sem construção suficiente, a aula não ensina; melhor falhar e tentar de novo.

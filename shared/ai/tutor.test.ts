@@ -64,8 +64,13 @@ describe('exemplo resolvido', () => {
 
 describe('aula', () => {
   it('reprovadas pelo revisor saem', () => {
-    expect(applyVerdicts([q('a'), q('b')], { avaliacoes: [{ id: 'a', aprovada: false, motivo: 'x' }] }).map((x) => x.id)).toEqual(['b']);
+    expect(applyVerdicts([q('a'), q('b')], { avaliacoes: [{ id: 'a', aprovada: false, motivo: 'x', relembrar_ruim: false }] }).map((x) => x.id)).toEqual(['b']);
     expect(applyVerdicts([q('a')], null)).toHaveLength(1);
+  });
+  it('resumo errado ou que aponta a resposta sai, a pergunta fica', () => {
+    const out = applyVerdicts([q('a', { relembrar: 'regra A' }), q('b', { relembrar: 'regra B' })],
+      { avaliacoes: [{ id: 'a', aprovada: true, motivo: '', relembrar_ruim: true }, { id: 'b', aprovada: true, motivo: '', relembrar_ruim: false }] });
+    expect(out.map((x) => [x.id, x.relembrar])).toEqual([['a', ''], ['b', 'regra B']]);
   });
   it('aula sem construção não serve', () => {
     expect(lessonUsable({ conceitos: [...concepts, { ...concepts[0]!, id: 'c2' }], questoes: [q('k1')] })).toBe(false);

@@ -9,7 +9,7 @@
 // Não há "gerar de novo" pelo estudante (economia de créditos): uma apostila existente é sempre reaproveitada.
 import { GeminiError, generateJson, type GeminiUsage } from '../../../shared/ai/gemini.ts';
 import type { z } from 'zod';
-import { applyBoardEvidence, BOARD_SAMPLE_MAX, boardSample, Guide, guideCacheKey, GuideExtras, guideExtrasJsonSchema, GuideOutline, guideOutlineJsonSchema, GuideSections, guideSectionsJsonSchema, guideStage, mergeReviewHalves, reviewHalfJsonSchema, ReviewHalves, reviewStage, sectionGroups, textFromOutline, guidePracticeJsonSchema, GuidePractice, GuideText, guideTextJsonSchema, guideVersion, guidePrompt, mergeGuide, partialGuide, lawKeys, topicKeys, trimReview, unlistedLaws, verifyGuide, guideCitationText, type BoardQuestion, type GuideDepth } from '../../../shared/ai/guide.ts';
+import { applyBoardEvidence, BOARD_SAMPLE_MAX, CASES_TAG, boardSample, Guide, guideCacheKey, GuideExtras, guideExtrasJsonSchema, GuideOutline, guideOutlineJsonSchema, GuideSections, guideSectionsJsonSchema, guideStage, mergeReviewHalves, reviewHalfJsonSchema, ReviewHalves, reviewStage, sectionGroups, textFromOutline, guidePracticeJsonSchema, GuidePractice, GuideText, guideTextJsonSchema, guideVersion, guidePrompt, mergeGuide, partialGuide, lawKeys, topicKeys, trimReview, unlistedLaws, verifyGuide, guideCitationText, type BoardQuestion, type GuideDepth } from '../../../shared/ai/guide.ts';
 import { normalizeText } from '../../../shared/ai/notice.ts';
 import { cleanTrueFalse, TF_PROMPT_VERSION, TrueFalse, trueFalseJsonSchema, trueFalsePrompt, type TfSheet, type TrueFalseItem } from '../../../shared/ai/true-false.ts';
 import { mergeRelated, outsideRefs, RELATED_PROMPT_VERSION, RelatedVerdicts, relatedJsonSchema, relatedPrompt, type RelatedArticle } from '../../../shared/ai/related.ts';
@@ -131,8 +131,10 @@ async function generate(admin: Admin, ownerId: string, jobId: string, ctx: Guide
   };
   // Formato predominante da banca na matéria: as questões de fixação seguem ele.
   const format = async () => String((await admin.from('qbank_subject_maps').select('banca_tipo').eq('subject_id', ctx.subjectId).maybeSingle()).data?.banca_tipo ?? '');
-  const ask = <T,>(schema: z.ZodType<T>, jsonSchema: unknown, stage?: string) => Promise.resolve().then(() => generateJson({ apiKey, model, schema, jsonSchema, temperature: 0.3, thinkingLevel: GUIDE_THINKING, timeoutMs: remaining(deadline),
-    parts: [{ text: guidePrompt({ ...input, cargo, duties, otherRoles, part: 'texto', stage }) }] })).then((r) => { add(r.usage); return r.data; });
+  // Formato da banca também no texto: os casos do tipo "questão", no meio das seções, seguem ele.
+  const boardFormat = input.depth === 'revisao' ? Promise.resolve('') : format().catch(() => '');
+  const ask = <T,>(schema: z.ZodType<T>, jsonSchema: unknown, stage?: string) => boardFormat.then((fmt) => generateJson({ apiKey, model, schema, jsonSchema, temperature: 0.3, thinkingLevel: GUIDE_THINKING, timeoutMs: remaining(deadline),
+    parts: [{ text: guidePrompt({ ...input, cargo, duties, otherRoles, format: fmt, part: 'texto', stage }) }] })).then((r) => { add(r.usage); return r.data; });
   // Texto da apostila em partes: o roteiro aparece na hora e cada parte é gravada quando fica pronta (as gravações vão em
   // fila, para uma não passar a outra). Sem roteiro, ou sem nenhuma seção escrita, volta ao texto numa chamada só.
   const writeText = async (): Promise<GuideText> => {
@@ -145,7 +147,7 @@ async function generate(admin: Admin, ownerId: string, jobId: string, ctx: Guide
     show();
     const sections = sectionGroups(outline.secoes.length).map((indices) =>
       ask(GuideSections, guideSectionsJsonSchema(), guideStage({ kind: 'secoes', outline, indices })).then((r) => {
-        indices.forEach((i, k) => { const x = r.secoes[k]; if (x?.texto.trim()) state.secoes[i] = { ...state.secoes[i]!, texto: x.texto, exemplos: x.exemplos ?? [] }; });
+        indices.forEach((i, k) => { const x = r.secoes[k]; if (x?.texto.trim()) state.secoes[i] = { ...state.secoes[i]!, texto: x.texto, exemplos: [], casos: x.casos ?? [] }; });
       }).catch((e) => console.error('seções', indices, e)).finally(() => { indices.forEach((i) => pending.delete(i)); show(); }));
     const extras = ask(GuideExtras, guideExtrasJsonSchema(), guideStage({ kind: 'extras', outline })).then((r) => {
       state.quadros = r.quadros; state.legislacao = r.legislacao; show();
@@ -188,7 +190,7 @@ async function generate(admin: Admin, ownerId: string, jobId: string, ctx: Guide
     }
     await admin.from('ai_jobs').update({ status: 'succeeded', finished_at: new Date().toISOString() }).eq('id', jobId);
     // "+partes": escrita em partes (a chave do cache continua a da versão do prompt, para não refazer as apostilas já feitas).
-    await logUsage(admin, { ownerId, jobId, operation: 'study_guide', model, promptVersion: `${guideVersion(input.depth)}${split || input.depth === 'revisao' ? '+partes' : ''}`, usage, latencyMs: Date.now() - started, status: 'ok' });
+    await logUsage(admin, { ownerId, jobId, operation: 'study_guide', model, promptVersion: `${guideVersion(input.depth)}${split || input.depth === 'revisao' ? '+partes' : ''}${input.depth === 'revisao' ? '' : CASES_TAG}`, usage, latencyMs: Date.now() - started, status: 'ok' });
     // Já com a apostila na tela: os artigos relacionados chegam em seguida.
     if (wantsRelated(input.depth) && deadline - Date.now() > RELATED_MIN_MS) await ensureRelated(admin, ownerId, ctx, key).catch((e) => console.error('related:', e));
   } catch (err) {

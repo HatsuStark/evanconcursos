@@ -596,6 +596,14 @@ a.task-title:hover { color: var(--cyan); }
 .guide-option.wrong { border-color: var(--orange); background: color-mix(in srgb, var(--orange) 10%, transparent); }
 .guide-examples { padding: 12px 14px; border-left: 3px solid var(--violet); background: color-mix(in srgb, var(--violet) 7%, transparent); border-radius: 8px; }
 .guide-examples p:last-child { margin: 0; }
+.guide-case { margin: 4px 0 14px; padding: 12px 14px; border-radius: 12px; border: 1px solid color-mix(in srgb, var(--cyan) 30%, transparent); background: color-mix(in srgb, var(--cyan) 6%, transparent); }
+.guide-case.parece_mas_nao { border-color: color-mix(in srgb, var(--orange) 40%, transparent); background: color-mix(in srgb, var(--orange) 6%, transparent); }
+.guide-case.questao { border-color: color-mix(in srgb, var(--violet) 35%, transparent); background: color-mix(in srgb, var(--violet) 6%, transparent); }
+.guide-case > p { margin: 6px 0 10px; }
+.guide-case-tag { font-size: 12px; font-weight: 600; letter-spacing: .02em; text-transform: uppercase; color: var(--cyan); }
+.guide-case.parece_mas_nao .guide-case-tag { color: var(--orange); }
+.guide-case.questao .guide-case-tag { color: var(--violet); }
+.guide-case-a { margin: 10px 0 0; line-height: 1.5; }
 /* Resumo do artigo citado fora da sessão, no meio do texto: discreto; tocar abre o texto oficial logo abaixo. */
 .cite-note { all: unset; cursor: pointer; font-style: italic; color: var(--muted); }
 .cite-note:hover, .cite-note:focus-visible { color: var(--violet); text-decoration: underline; text-underline-offset: 2px; }
@@ -1012,6 +1020,8 @@ details.card summary { cursor: pointer; font-weight: 600; }
 .tutor-stage.on { color: var(--violet); border-color: var(--violet); background: color-mix(in srgb, var(--violet) 12%, transparent); font-weight: 600; }
 .tutor-aside { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border-radius: 14px; background: color-mix(in srgb, var(--cyan) 8%, transparent); border: 1px solid color-mix(in srgb, var(--cyan) 25%, transparent); line-height: 1.5; }
 .tutor-aside svg { flex: none; margin-top: 3px; color: var(--cyan); }
+.tutor-rule { padding: 10px 12px; border-radius: 12px; background: color-mix(in srgb, var(--violet, var(--cyan)) 8%, transparent); line-height: 1.5; }
+.tutor-rule svg { vertical-align: -2px; color: var(--violet, var(--cyan)); }
 .tutor-ce { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .tutor-text { display: flex; gap: 10px; flex-wrap: wrap; }
 .tutor-text .input { flex: 1; min-width: 200px; }

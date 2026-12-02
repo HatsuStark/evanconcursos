@@ -2,13 +2,17 @@
 // Fontes permitidas: o conteúdo do edital da sessão e os artigos oficiais fornecidos (lei seca).
 import { z } from 'zod';
 import { MARK_RULE, missingMark } from './marks.ts';
+import { casesText, cleanCases } from './guide-cases.ts';
 import { roleContext } from './plan.ts';
 import { type Court, type PrecedentKind, unverifiedPrecedents } from '../legal/juris.ts';
 import { findLawRefs, inRanges, type LawRef } from '../legal/refs.ts';
 import { lawByKey, type LawEntry } from '../legal/registry.ts';
 
 // v5 (e review-v2, deep-v2): linguagem de professor explicando em aula, com todo termo técnico traduzido.
+// Casos interativos no meio das seções (2026-12-02) não mudaram a versão, que entra na chave do cache: mudar refaria
+// todas as apostilas já lidas. As novas saem com casos; o consumo registra "+casos" (CASES_TAG).
 export const GUIDE_PROMPT_VERSION = 'guide-v5';
+export const CASES_TAG = '+casos';
 // Revisão curta com versão própria: folha de memorização (mapa mental, mnemônicos, gatilhos), sem texto corrido nem
 // questões. Mudar só a revisão não refaz as apostilas completas.
 // review-v3: a revisão é feita em cartões, um por vez. Gatilhos e perguntas viram perguntas diretas, com resposta que
@@ -31,6 +35,14 @@ export const Guide = z.object({
     prioridade: z.enum(['alta', 'media', 'baixa']).describe('Quanto o assunto da seção cai em prova deste cargo e banca.'),
     texto: z.string().describe('Explicação didática em parágrafos separados por linha em branco.'),
     exemplos: z.array(z.string()).describe('Exemplos práticos curtos.'),
+    casos: z.array(z.object({
+      apos: z.number().int().describe('Número do parágrafo do texto (1, 2…) depois do qual o caso aparece: logo depois do parágrafo com a regra que ele aplica.'),
+      tipo: z.enum(['na_pratica', 'parece_mas_nao', 'questao']),
+      enunciado: z.string().describe('na_pratica e parece_mas_nao: situação concreta com personagem e uma pergunta direta ("Ana pode…?"); questao: enunciado no formato da banca.'),
+      opcoes: z.array(z.string()).describe('2 a 5 opções curtas, sem letra no início (ex.: ["Pode", "Não pode"]; certo ou errado: ["Certo", "Errado"]).'),
+      correta: z.number().int().describe('Posição da opção correta, começando em 0.'),
+      explicacao: z.string().describe('Por que, em 1 ou 2 frases, terminando pela regra aplicada.'),
+    })).describe('Casos para o aluno resolver no meio do texto, escolhendo uma opção.'),
     como_banca_cobra: z.string().describe('Como a banca cobra o assunto desta seção, pelo que se vê nas questões fornecidas, em até 2 frases. Vazio se nenhuma questão fornecida tratar dele.'),
   })),
   quadros: z.array(z.object({
@@ -90,7 +102,7 @@ export const GuideOutline = Guide.pick({ titulo: true, introducao: true, objetiv
   })).describe('3 a 6 seções, na ordem didática.'),
 });
 export type GuideOutline = z.infer<typeof GuideOutline>;
-export const GuideSections = z.object({ secoes: z.array(Secao.pick({ titulo: true, texto: true, exemplos: true })).describe('Só as seções pedidas, na ordem pedida.') });
+export const GuideSections = z.object({ secoes: z.array(Secao.pick({ titulo: true, texto: true, casos: true })).describe('Só as seções pedidas, na ordem pedida.') });
 export type GuideSections = z.infer<typeof GuideSections>;
 export const GuideExtras = GuideText.pick({ quadros: true, legislacao: true });
 export type GuideExtras = z.infer<typeof GuideExtras>;
@@ -111,13 +123,13 @@ export function guideStage(step: { kind: 'roteiro' } | { kind: 'secoes'; outline
   const roteiro = `Roteiro já definido da apostila "${step.outline.titulo}":\n${outlineText(step.outline)}`;
   if (step.kind === 'extras') return `${roteiro}\nNesta etapa, faça só os quadros comparativos e a lei seca comentada desse tema. As seções são escritas em separado.`;
   const wanted = step.indices.map((i) => `${i + 1}. ${step.outline.secoes[i]!.titulo}`).join('; ');
-  return `${roteiro}\nNesta etapa, escreva só ${step.indices.length === 1 ? 'a seção' : 'as seções'} ${wanted}, com o título exatamente como no roteiro: texto e exemplos, cobrindo o que o roteiro diz. Tamanho de seção de apostila: 2 a 4 parágrafos curtos e 1 ou 2 exemplos; seção de prioridade baixa, 1 ou 2 parágrafos. As outras seções são escritas em separado: não escreva o conteúdo delas nem o repita.${step.indices[0] === 0 ? ' Esta é a primeira seção: comece da base do tema.' : ''}`;
+  return `${roteiro}\nNesta etapa, escreva só ${step.indices.length === 1 ? 'a seção' : 'as seções'} ${wanted}, com o título exatamente como no roteiro: texto e casos, cobrindo o que o roteiro diz. Tamanho de seção de apostila: 2 a 4 parágrafos curtos; seção de prioridade baixa, 1 ou 2 parágrafos. As outras seções são escritas em separado: não escreva o conteúdo delas nem o repita.${step.indices[0] === 0 ? ' Esta é a primeira seção: comece da base do tema.' : ''}`;
 }
 
 // Junta o roteiro com o que já foi escrito: seção sem texto ainda é pendente.
 export function textFromOutline(o: GuideOutline): GuideText {
   return { titulo: o.titulo, introducao: o.introducao, objetivos: o.objetivos, esquema: o.esquema, quadros: [], legislacao: [],
-    secoes: o.secoes.map((x) => ({ titulo: x.titulo, prioridade: x.prioridade, texto: '', exemplos: [] })) };
+    secoes: o.secoes.map((x) => ({ titulo: x.titulo, prioridade: x.prioridade, texto: '', exemplos: [], casos: [] })) };
 }
 
 // Revisão curta em duas metades paralelas, cada uma com a metade dos campos.
@@ -226,17 +238,24 @@ export function trimReview<G extends Partial<Guide>>(g: G): G {
   };
 }
 
-const FULL_TEXT = `- Ordem didática: do conceito e da regra geral para as exceções e os detalhes; cada seção explica, dá exemplo prático e destaca o que a prova costuma perguntar. Priorize o que mais cai: seção de prioridade alta ganha mais texto, a de baixa só o essencial.
+const FULL_TEXT = `- Ordem didática: do conceito e da regra geral para as exceções e os detalhes; cada seção explica, põe o aluno para aplicar a regra (casos) e destaca o que a prova costuma perguntar. Priorize o que mais cai: seção de prioridade alta ganha mais texto, a de baixa só o essencial.
 - secoes: 3 a 6 seções; quadros: 1 ou 2.
 - objetivos e esquema: curtos; o esquema é o mapa mental do tema, na ordem das seções.`;
-const FULL_PRACTICE = `- questoes: 4 ou 5; perguntas: 4 a 6.`;
+// As questões e perguntas do fim ficaram poucas: a prática principal está nos casos, no meio do texto.
+const FULL_PRACTICE = `- questoes: 2, cobrando o ponto mais importante do tema que junte duas seções; perguntas: 3.`;
 const DEEP_TEXT = `- Aprofundamento: o aluno já estudou o tema e resolveu questões. Não repita definições nem a regra geral: no máximo uma frase de lembrete por seção.
-- secoes: 3 a 5, sobre o que separa quem acerta de quem erra: exceções e ressalvas, distinções finas entre institutos parecidos, prazos e sujeitos que a banca troca, casos práticos em que a regra geral não se aplica, combinação de artigos. Cada seção traz pelo menos um exemplo de caso difícil resolvido.
+- secoes: 3 a 5, sobre o que separa quem acerta de quem erra: exceções e ressalvas, distinções finas entre institutos parecidos, prazos e sujeitos que a banca troca, casos práticos em que a regra geral não se aplica, combinação de artigos. Os casos de cada seção são difíceis, no nível das questões mais difíceis da banca.
 - quadros: 1 ou 2, comparando o que a banca costuma confundir.
 - objetivos e esquema: curtos.`;
 const DEEP_PRACTICE = `- Aprofundamento: o aluno já estudou o tema e resolveu questões. pegadinhas: 5 a 8, cada uma com a troca exata que a banca faz.
-- questoes: 5, de dificuldade difícil, cada uma cobrando uma exceção, distinção ou caso prático diferente; distratores que trocam um único detalhe do texto da lei.
-- perguntas: 4 a 6, de recordação ativa sobre as exceções e distinções.`;
+- questoes: 2, de dificuldade difícil, cada uma combinando duas exceções ou distinções do tema; distratores que trocam um único detalhe do texto da lei.
+- perguntas: 3, de recordação ativa sobre as exceções e distinções.`;
+// Casos no meio do texto (guide-cases.ts): o aluno escolhe antes de ver a resposta.
+const CASE_RULES = (ce: boolean, banca: string) => `- casos: o aluno resolve no meio da leitura, tocando numa opção, logo depois da regra. Seção de prioridade alta: 3 ou 4 casos; média: 2 ou 3; baixa: 1 ou 2. Cada caso fica depois do parágrafo com a regra que aplica (apos = número desse parágrafo), espalhados pela seção, nunca todos no fim.
+  - na_pratica: situação concreta com personagem, órgão e fatos ("Ana, servidora estável, foi demitida por portaria, sem processo. A demissão vale?"), opções curtas ("Vale" / "Não vale", ou 3 a 4 saídas possíveis). Aplica a regra; não basta reconhecer a definição.
+  - parece_mas_nao: situação em que a regra geral parece valer, mas cai na exceção ou no detalhe que a banca usa como pegadinha. Pelo menos um em cada seção de prioridade alta ou média que tenha exceção.
+  - questao: no formato da ${banca || 'banca'}: ${ce ? 'afirmação de certo ou errado (opções ["Certo", "Errado"])' : 'múltipla escolha com 4 ou 5 alternativas'}, inédita. Pelo menos uma em cada seção de prioridade alta ou média.
+  - Uma única opção correta, sem ambiguidade; as erradas são confusões reais de quem estuda o tema. Opções curtas e de tamanho parecido: a correta nunca é a mais longa nem a única com justificativa (a justificativa vai na explicação). Varie a posição da correta. A explicação diz por que e termina pela regra. Casos diferentes entre si e diferentes dos exemplos do texto.`;
 // Tom de professor explicando em aula, para quem nunca estudou o assunto. O termo técnico fica (a prova usa), mas
 // sempre traduzido. Na revisão curta, os itens continuam de uma linha.
 const VOICE_RULES = `Linguagem (obrigatório):
@@ -292,12 +311,13 @@ ${juris.length
 ${fontes.length ? '- Trechos de obras abertas: use como referência do conteúdo e, quando divergirem da sua memória, siga os trechos. Explique com suas palavras, sem copiar frases, e cite a obra no formato do colchete (ex.: "Guia do Writer 7.1, p. 45") onde seguir uma explicação dela.' : ''}
 ${!full ? REVIEW_RULES : [texto && (deep ? DEEP_TEXT : FULL_TEXT), pratica && (deep ? DEEP_PRACTICE : FULL_PRACTICE)].filter(Boolean).join('\n')}
 ${full ? VOICE_RULES : REVIEW_VOICE}
+${full && texto ? CASE_RULES(ce, p.banca) : ''}
 ${texto ? '- quadros: compare só o que a banca costuma confundir (espécies, prazos, requisitos, diferenças entre institutos). Sem quadro se o tema não tiver o que comparar.' : ''}
 ${pratica ? '- memorizar: só números, prazos, quóruns e listas que estejam nos trechos de lei ou no conteúdo do edital, nunca de memória. Vazio se não houver.' : ''}
 ${full && pratica ? `- questoes: inéditas, ${ce ? 'no formato certo ou errado (alternativas vazias; gabarito "C" ou "E")' : 'de múltipla escolha com 5 alternativas (gabarito A a E)'}, no estilo ${board.length ? 'das questões reais fornecidas' : `da ${p.banca || 'banca'}`}, cobrando os pontos principais do tema. Uma única resposta correta, sem ambiguidade; o comentário explica o gabarito pela apostila ou pelo artigo fornecido. ${MARK_RULE}` : ''}
 ${texto ? '- legislacao: comente os artigos fornecidos mais importantes para a prova (ref exatamente como no colchete).' : ''}
 ${pratica ? `- pontos_banca e pegadinhas: o que costuma cair e as confusões comuns${p.banca ? ` da ${p.banca}` : ''}.` : ''}
-- ${!full ? 'secoes: vazio.' : p.part === 'texto' ? 'secoes: só título, prioridade, texto e exemplos (o "como a banca cobra" vem na etapa seguinte).' : board.length ? `${p.part === 'pratica' ? 'cobranca' : 'secoes[].como_banca_cobra'}: diga como as questões fornecidas abordam ${p.part === 'pratica' ? 'cada assunto' : 'o assunto da seção'} (letra da lei, caso prático, conceito, exceção, tipo de distrator). Só o que se observa nelas: sem percentuais, sem "sempre" ou "nunca", sem copiar enunciados. Deixe de fora o que nenhuma questão trata. As questões são só amostra de estilo, nunca fonte do conteúdo.` : `${p.part === 'pratica' ? 'cobranca' : 'secoes[].como_banca_cobra'}: deixe vazio.`}
+- ${!full ? 'secoes: vazio.' : p.part === 'texto' ? 'secoes: só título, prioridade, texto e casos, com exemplos vazio (o "como a banca cobra" vem na etapa seguinte).' : board.length ? `${p.part === 'pratica' ? 'cobranca' : 'secoes[].como_banca_cobra'}: diga como as questões fornecidas abordam ${p.part === 'pratica' ? 'cada assunto' : 'o assunto da seção'} (letra da lei, caso prático, conceito, exceção, tipo de distrator). Só o que se observa nelas: sem percentuais, sem "sempre" ou "nunca", sem copiar enunciados. Deixe de fora o que nenhuma questão trata. As questões são só amostra de estilo, nunca fonte do conteúdo.` : `${p.part === 'pratica' ? 'cobranca' : 'secoes[].como_banca_cobra'}: deixe vazio.`}
 - Sem markdown.`.replace(/\n{2,}/g, '\n');
 }
 
@@ -326,15 +346,18 @@ export function unverifiedLawRefs(text: string, provided: ProvidedArticle[], sub
 export function verifyGuide(g: Guide, provided: ProvidedArticle[], subject = '', extra: LawEntry[] = [], juris: GuideJuris[] = []) {
   const refs = new Set(provided.map((p) => sourceRef(p.lawKey, p.label, extra).toLowerCase()));
   const legislacao = g.legislacao.filter((l) => refs.has(l.ref.trim().toLowerCase()));
-  const text = guideCitationText(g);
-  return { guide: { ...g, legislacao }, unverified: [...unverifiedLawRefs(text, provided, subject, extra), ...unverifiedPrecedents(text, juris)], droppedRefs: g.legislacao.length - legislacao.length };
+  // Casos incompletos saem; os demais ficam presos aos parágrafos que a seção tem (contados como a tela os mostra:
+  // cada linha é um parágrafo).
+  const secoes = g.secoes.map((s) => ({ ...s, casos: cleanCases(s.casos, s.texto.split(/\n\s*\n|\n/).filter((x) => x.trim()).length, missingMark) }));
+  const text = guideCitationText({ ...g, secoes });
+  return { guide: { ...g, secoes, legislacao }, unverified: [...unverifiedLawRefs(text, provided, subject, extra), ...unverifiedPrecedents(text, juris)], droppedRefs: g.legislacao.length - legislacao.length };
 }
 
 // Todo o texto da apostila em que pode haver citação de artigo (a conferência e os artigos relacionados leem o mesmo).
 // Campos ausentes (apostilas antigas, revisão curta) contam como vazios.
 export function guideCitationText(g: Partial<Guide>) {
   return [
-    g.introducao ?? '', ...(g.objetivos ?? []), ...(g.esquema ?? []).flatMap((e) => [e.topico, ...e.itens]), ...(g.secoes ?? []).flatMap((s) => [s.texto, ...(s.exemplos ?? []), s.como_banca_cobra ?? '']),
+    g.introducao ?? '', ...(g.objetivos ?? []), ...(g.esquema ?? []).flatMap((e) => [e.topico, ...e.itens]), ...(g.secoes ?? []).flatMap((s) => [s.texto, ...(s.exemplos ?? []), ...casesText(s.casos), s.como_banca_cobra ?? '']),
     ...(g.quadros ?? []).flatMap((q) => q.linhas.flat()), ...(g.legislacao ?? []).map((l) => l.comentario), ...(g.memorizar ?? []), ...(g.mnemonicos ?? []).flatMap((m) => [m.alvo, m.mnemonico, m.explicacao]),
     ...(g.gatilhos ?? []).flatMap((x) => [x.pista, x.resposta]), ...(g.pontos_banca ?? []), ...(g.pegadinhas ?? []), ...(g.resumo ?? []),
     ...(g.questoes ?? []).flatMap((q) => [q.enunciado, ...q.alternativas, q.comentario]), ...(g.perguntas ?? []).flatMap((q) => [q.pergunta, q.resposta]),

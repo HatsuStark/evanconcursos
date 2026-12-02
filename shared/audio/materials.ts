@@ -3,12 +3,13 @@
 // poder checar prazos e artigos.
 import { MAX_SOURCE_CHARS } from './config.ts';
 import type { Material } from './prompts.ts';
+import { casesText, type GuideCase } from '../ai/guide-cases.ts';
 
 type Pair = { pergunta?: string; resposta?: string; pista?: string };
 export interface GuideLike {
   titulo?: string; introducao?: string;
   esquema?: { topico: string; itens: string[] }[];
-  secoes?: { titulo: string; texto: string; exemplos?: string[] }[];
+  secoes?: { titulo: string; texto: string; exemplos?: string[]; casos?: GuideCase[] }[];
   quadros?: { titulo: string; colunas: string[]; linhas: string[][] }[];
   legislacao?: { ref: string; comentario: string }[];
   memorizar?: string[]; pegadinhas?: string[]; pontos_banca?: string[]; resumo?: string[];
@@ -34,7 +35,7 @@ export function guideText(review: GuideLike | null, full: GuideLike | null): str
     list('Lei comentada', (r.legislacao ?? f.legislacao)?.map((l) => `${l.ref}: ${l.comentario}`)),
     list('Perguntas de recordação', (r.perguntas ?? f.perguntas)?.map((p) => `${p.pergunta} → ${p.resposta}`)),
     list('Resumo', r.resumo ?? f.resumo),
-    ...(f.secoes ?? []).map((s) => `${s.titulo}:\n${s.texto}${s.exemplos?.length ? `\nExemplos: ${s.exemplos.join(' | ')}` : ''}`),
+    ...(f.secoes ?? []).map((s) => `${s.titulo}:\n${s.texto}${s.exemplos?.length ? `\nExemplos: ${s.exemplos.join(' | ')}` : ''}${s.casos?.length ? `\nCasos: ${casesText(s.casos).join(' | ')}` : ''}`),
     ...(f.quadros ?? []).map((q) => `Quadro "${q.titulo}" (${q.colunas.join(' | ')}):\n${q.linhas.map((l) => l.join(' | ')).join('\n')}`),
   ];
   return parts.filter(Boolean).join('\n\n');
