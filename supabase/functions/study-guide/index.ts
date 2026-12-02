@@ -32,9 +32,12 @@ const GUIDE_THINKING = 'low' as const;
 // A função é encerrada 150 s depois de começar, com o trabalho em segundo plano junto e sem passar pelo catch. Duas
 // apostilas em sequência numa chamada (uma leva 40 a 70 s, mais os artigos relacionados) estouravam esse limite: a
 // segunda ficava "running" e gravada pela metade, sem prática, e era servida assim a todos com o mesmo tema. Agora é uma
-// por chamada, e cada chamada à IA respeita o prazo, contado do início da requisição. Horizonte curto: a sessão quase
-// certamente será estudada.
-const PREPARE_DAYS = 3, PREPARE_MAX = 1;
+// por chamada, e cada chamada à IA respeita o prazo, contado do início da requisição.
+// Horizonte de hoje e amanhã (eram 3 dias): preparar mais longe não adianta nada (amanhã o app prepara o dia seguinte) e
+// arrisca o cronograma mudar antes. Só para quem está estudando (tarefa concluída ou questão respondida nos últimos
+// PREPARE_ACTIVE_DAYS, ou cronograma novo): das 85 apostilas preparadas até 28/11/2026, 40% foram de sessões que venceram
+// sem ser estudadas, de quem abriu o app e parou de estudar.
+const PREPARE_DAYS = 1, PREPARE_MAX = 1, PREPARE_ACTIVE_DAYS = 3;
 const BUDGET_MS = 135 * 1000;
 // Artigos relacionados depois da apostila só com esta folga; sem ela, ficam para quando o estudante abrir a apostila.
 const RELATED_MIN_MS = 50 * 1000;
@@ -282,8 +285,23 @@ async function penteFino(auth: Auth, admin: Admin, taskId: string) {
 }
 
 // Uma de cada vez e na ordem do cronograma. O que já existe não conta no limite.
+// Data no fuso do estudante (as tarefas são datadas nele): em UTC, depois das 21 h "hoje" já seria amanhã.
+const localDate = (ms: number) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date(ms));
+
+// Estudando: concluiu tarefa ou respondeu questão há pouco, ou o cronograma acabou de ser criado.
+async function studying(auth: Auth, planId: string) {
+  const since = new Date(Date.now() - PREPARE_ACTIVE_DAYS * 864e5).toISOString();
+  const [{ count: done }, { count: answered }, { data: plan }] = await Promise.all([
+    auth.client.from('tasks').select('id', { count: 'exact', head: true }).eq('plan_id', planId).gte('done_at', since),
+    auth.client.from('question_attempts').select('id', { count: 'exact', head: true }).eq('owner_id', auth.user.id).gte('created_at', since),
+    auth.client.from('study_plans').select('created_at').eq('id', planId).maybeSingle(),
+  ]);
+  return !!done || !!answered || (!!plan && plan.created_at >= since);
+}
+
 async function prepare(auth: Auth, admin: Admin, planId: string, deadline: number) {
-  const from = new Date().toISOString().slice(0, 10), to = new Date(Date.now() + PREPARE_DAYS * 864e5).toISOString().slice(0, 10);
+  if (!await studying(auth, planId)) return;
+  const from = localDate(Date.now()), to = localDate(Date.now() + PREPARE_DAYS * 864e5);
   const { data: tasks } = await auth.client.from('tasks').select('subject_id, session_id').eq('plan_id', planId).is('superseded_in_version', null).is('done_at', null)
     .not('session_id', 'is', null).gte('date', from).lte('date', to).order('date').order('position').limit(20);
   const seen = new Set<string | null>();
