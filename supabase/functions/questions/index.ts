@@ -45,6 +45,9 @@ const GENERATE_BEFORE_MS = 60_000, GENERATE_TIMEOUT_MS = 75_000;
 const GENERATE_POLL_MS = 3_000, LOCK_STALE_MS = 150_000;
 // Do cache (sem créditos) vem mais do que falta: a triagem descarta parte, e repor custa outra rodada inteira (~5 s).
 const cacheWant = (n: number) => Math.max(n * 2, n + 2);
+// Pedido em dobro na explicação e na dica (o estudante espera na tela): 30 dias até 01/12/2026, explicação p50 14 s e p90 22 s
+// (máx. 90 s), dica p50 8 s e p90 16 s. A segunda cópia sai perto do p90: no máximo ~1 em 10 chamadas custa em dobro.
+const EXPLAIN_HEDGE_MS = 20_000, HINT_HEDGE_MS = 12_000;
 // Aquecimento: questões da sessão anterior no começo de uma sessão nova.
 const WARMUP_QUESTIONS = 3;
 // Parte seguinte de um tema: até 5 da parte anterior, nunca mais da metade das questões do dia.
@@ -200,7 +203,7 @@ Deno.serve(async (req) => {
         banca: p.prova?.banca ?? '', enunciado: plain(p.enunciado), alternativas: p.alternativas.map((a) => ({ letra: a.letra, texto: plain(a.texto) })),
         gabarito: q.gabarito, textos: p.textos.map(plain), lei, juris, assunto: p.assunto,
         imagens: !!p.anexos?.length || p.alternativas.some((a) => !!a.imagens?.length) || /<img\b/i.test([p.enunciado, ...p.textos, ...p.alternativas.map((a) => a.texto)].join(' ')),
-      }));
+      }), { hedgeMs: EXPLAIN_HEDGE_MS });
       // Só ficam citações que estavam entre os trechos fornecidos.
       const allowed = new Map(lei.map((l) => [normalizeText(l.ref), l.ref]));
       const explanation = { ...ex, artigos: [...new Set(ex.artigos.map((a) => allowed.get(normalizeText(a))).filter((a): a is string => !!a))], fontes: [...lei.map((l) => l.ref), ...juris.map((j) => j.ref)], geradoEm: new Date().toISOString() };
@@ -221,7 +224,7 @@ Deno.serve(async (req) => {
         hints = await deps.ai(Hints, hintsJsonSchema(), hintsPrompt({
           banca: p.prova?.banca ?? '', enunciado: plain(p.enunciado), alternativas: p.alternativas.map((a) => ({ letra: a.letra, texto: plain(a.texto) })),
           gabarito: q.gabarito, textos: p.textos.map(plain), lei: (await lawExcerpts(p)).lei, assunto: p.assunto,
-        }), { quick: true });
+        }), { quick: true, hedgeMs: HINT_HEDGE_MS });
         await admin.from('qbank_questions').update({ hints, hints_model: `${model}/${HINT_PROMPT_VERSION}` }).eq('qid', qid);
         await log('qbank_hint', 'ok');
       }

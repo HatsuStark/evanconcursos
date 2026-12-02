@@ -5,7 +5,7 @@
 // confere contra o texto do PDF, grava a extração (notice_extractions), o consumo (ai_usage) e o job (ai_jobs).
 // O app acompanha pelo job; o usuário confere e aprova depois (approve_notice).
 import { extractText, getDocumentProxy } from 'unpdf';
-import { noticeGuard } from '../../../shared/ai/notice-guard.ts';
+import { MAX_NOTICE_CHARS, MAX_NOTICE_PAGES, noticeGuard } from '../../../shared/ai/notice-guard.ts';
 import { GeminiError, generateJson, toBase64, type GeminiUsage } from '../../../shared/ai/gemini.ts';
 import { checkNotice, NOTICE_PROMPT_VERSION, NoticeExtraction, type NoticeRole, NoticeRoles, noticeRolesJsonSchema, normalizeText, readNotice, ROLES_PROMPT_VERSION, rolesPrompt, uniqueRoles } from '../../../shared/ai/notice.ts';
 import { noticeRoleKey, worthSharing } from '../../../shared/ai/notice-cache.ts';
@@ -41,7 +41,8 @@ Deno.serve(async (req) => {
       .eq('id', fileId).eq('notice_id', noticeId).maybeSingle();
     // O caminho é gravado pelo app: só vale o que está na pasta do próprio estudante (a função lê com a chave de serviço).
     if (!file || !file.storage_path.startsWith(`${auth.user.id}/`) || file.storage_path.includes('..')) return json(404, { error: 'Arquivo do edital não encontrado.' });
-    if (body.action === 'roles') return await listRoles(auth.user.id, file.storage_path);
+    const sent = clientPages(body.pages);
+    if (body.action === 'roles') return await listRoles(auth.user.id, file.storage_path, sent);
 
     const admin = adminClient();
     const { data: job, error } = await admin.from('ai_jobs').insert({
@@ -50,12 +51,34 @@ Deno.serve(async (req) => {
     }).select('id').single();
     if (error || !job) return json(500, { error: 'Não foi possível iniciar a leitura.' });
 
-    EdgeRuntime.waitUntil(process({ jobId: job.id, ownerId: auth.user.id, noticeId, fileId, path: file.storage_path, roleHint, exact }));
+    EdgeRuntime.waitUntil(process({ jobId: job.id, ownerId: auth.user.id, noticeId, fileId, path: file.storage_path, roleHint, exact, sent }));
     return json(202, { jobId: job.id });
   } catch (err) {
     return json(500, { error: 'Erro ao iniciar a leitura do edital.', detail: String(err).slice(0, 300) });
   }
 });
+
+// Texto das páginas lido no navegador (PDF.js, o mesmo da extração no servidor): extrair o texto de um edital grande
+// passava dos 2 s de CPU da função (6 quedas até 10/11/2026). Só vale texto de verdade dentro dos limites da barreira; sem
+// isso, o servidor lê o PDF como antes.
+function clientPages(v: unknown): string[] | null {
+  if (!Array.isArray(v) || !v.length || v.length > MAX_NOTICE_PAGES || !v.every((p) => typeof p === 'string')) return null;
+  const pages = v as string[];
+  return pages.reduce((n, p) => n + p.length, 0) <= MAX_NOTICE_CHARS && hasLineText(pages) ? pages : null;
+}
+
+// Leitura do PDF: com o texto do navegador, só a contagem de páginas (barata) vem do arquivo, para a barreira de tamanho
+// não depender do que o app disse. `trusted`: texto extraído aqui. O texto do app pode ser forjado: a leitura feita com
+// ele só vai para o cache compartilhado sob a chave desse mesmo texto (shareKeys), nunca sob o hash do PDF, que outro
+// candidato com o arquivo verdadeiro acharia.
+type PdfRead = { pages: string[]; total: number; hasText: boolean; trusted: boolean };
+async function readNoticePdf(bytes: Uint8Array, sent: string[] | null): Promise<PdfRead> {
+  if (!sent) return { ...await readPdf(bytes), trusted: true };
+  let total = sent.length;
+  try { total = Math.max(total, (await getDocumentProxy(bytes.slice())).numPages); } catch { /* fica o que o app mandou */ }
+  return { pages: sent, total, hasText: true, trusted: false };
+}
+const shareKeys = (keys: string[], read: PdfRead) => (read.trusted ? keys : keys.filter((k) => k.startsWith('txt:')));
 
 // Texto de cada página e o total de páginas. PDF só com imagem ou protegido: sem texto, mas com a contagem de páginas
 // (para a barreira de tamanho), se o PDF abrir.
@@ -69,12 +92,12 @@ async function readPdf(bytes: Uint8Array): Promise<{ pages: string[]; total: num
 }
 
 // Lista curta, síncrona: o texto do PDF basta e sai mais barato; PDF só com imagem vai inteiro.
-async function listRoles(ownerId: string, path: string) {
+async function listRoles(ownerId: string, path: string, sent: string[] | null) {
   const admin = adminClient(), m = modelName();
   const { data: blob, error } = await admin.storage.from('editais').download(path);
   if (error || !blob) return json(500, { error: 'Não foi possível ler o PDF enviado.' });
   const bytes = new Uint8Array(await blob.arrayBuffer());
-  const read = await readPdf(bytes);
+  const read = await readNoticePdf(bytes, sent);
   const text = read.pages.join('\n');
   // PDF grande demais ou que é uma lei: recusado antes da IA, sem gastar tokens.
   const refused = noticeGuard(read.pages, read.total);
@@ -84,7 +107,7 @@ async function listRoles(ownerId: string, path: string) {
   const found = await findRead(admin, 'roles', notice, '', ROLES_PROMPT_VERSION);
   const hit = found?.read ?? null;
   if (hit) {
-    await saveRead(admin, 'roles', keys, '', ROLES_PROMPT_VERSION, hit);
+    await saveRead(admin, 'roles', shareKeys(keys, read), '', ROLES_PROMPT_VERSION, hit);
     await logUsage(admin, { ownerId, operation: ROLES_OPERATION, model: CACHE_MODEL, promptVersion: ROLES_PROMPT_VERSION, usage: null, latencyMs: null, status: 'ok' });
     return json(200, { roles: (hit.result as { roles: NoticeRole[] }).roles, cached: true });
   }
@@ -93,7 +116,7 @@ async function listRoles(ownerId: string, path: string) {
     const r = await generateJson({ apiKey: Deno.env.get('GEMINI_API_KEY') ?? '', model: m, schema: NoticeRoles, jsonSchema: noticeRolesJsonSchema(), temperature: 0, timeoutMs: 60_000, thinkingLevel: 'low', parts: [doc, { text: rolesPrompt() }] });
     await logUsage(admin, { ownerId, operation: ROLES_OPERATION, model: m, promptVersion: ROLES_PROMPT_VERSION, usage: r.usage, latencyMs: r.latencyMs, status: 'ok' });
     const roles = uniqueRoles(r.data.roles);
-    if (roles.length) await saveRead(admin, 'roles', keys, '', ROLES_PROMPT_VERSION, { result: { roles }, raw: null, model: m });
+    if (roles.length) await saveRead(admin, 'roles', shareKeys(keys, read), '', ROLES_PROMPT_VERSION, { result: { roles }, raw: null, model: m });
     return json(200, { roles });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
@@ -102,7 +125,7 @@ async function listRoles(ownerId: string, path: string) {
   }
 }
 
-async function process(p: { jobId: string; ownerId: string; noticeId: string; fileId: string; path: string; roleHint: string; exact: Exact }) {
+async function process(p: { jobId: string; ownerId: string; noticeId: string; fileId: string; path: string; roleHint: string; exact: Exact; sent: string[] | null }) {
   const admin = adminClient();
   const model = modelName();
   const step = (s: string) => admin.from('ai_jobs').update({ progress: { step: s } }).eq('id', p.jobId);
@@ -113,7 +136,7 @@ async function process(p: { jobId: string; ownerId: string; noticeId: string; fi
     const bytes = new Uint8Array(await blob.arrayBuffer());
 
     // Texto do PDF por página: base da leitura por linhas e da conferência dos tópicos (se falhar, a leitura vai pelo PDF).
-    const read = await readPdf(bytes);
+    const read = await readNoticePdf(bytes, p.sent);
     const pages = read.pages, pdfText = read.hasText ? pages.join('\n') : null;
     if (read.total) await admin.from('notice_files').update({ pages: read.total }).eq('id', p.fileId);
     // PDF grande demais ou que é uma lei: o job falha com a explicação, sem chamar a IA nem registrar consumo.
@@ -129,7 +152,9 @@ async function process(p: { jobId: string; ownerId: string; noticeId: string; fi
     const match = await findRead(admin, 'extract', notice, roleKey, NOTICE_PROMPT_VERSION);
     const found = match?.read ?? null;
     // Edital conhecido e concurso do candidato ligado a ele: o que vem depois da leitura também é reaproveitado.
-    await registerNotice(admin, notice);
+    // Com texto do app, o edital não entra entre os conhecidos: título e assinatura forjados levariam outros candidatos à
+    // leitura dele pela busca por semelhança.
+    if (read.trusted) await registerNotice(admin, notice);
     await admin.from('notices').update({ doc_key: notice.pdfKey }).eq('id', p.noticeId);
     const parsed = found ? NoticeExtraction.safeParse(found.result) : null;
     const hit = parsed?.success ? found : null;
@@ -138,14 +163,14 @@ async function process(p: { jobId: string; ownerId: string; noticeId: string; fi
     if (hit && parsed?.success) {
       r = { data: parsed.data, raw: hit.raw };
       readModel = hit.model || model;
-      await saveRead(admin, 'extract', keys, roleKey, NOTICE_PROMPT_VERSION, hit);
+      await saveRead(admin, 'extract', shareKeys(keys, read), roleKey, NOTICE_PROMPT_VERSION, hit);
     } else {
       // Com texto, leitura por linhas (a IA aponta, o código copia); PDF só com imagem, a leitura pelo PDF.
       const args = { apiKey: Deno.env.get('GEMINI_API_KEY') ?? '', model, pdfBase64: toBase64(bytes), roleHint: p.roleHint, exact: p.exact ?? undefined };
-      const read = hasLineText(pages) ? await readNoticeByLines({ ...args, pages }) : await readNotice(args);
-      usage = read.usage; latencyMs = read.latencyMs;
-      r = { data: read.data, raw: read.raw };
-      if (worthSharing(read.data)) await saveRead(admin, 'extract', keys, roleKey, NOTICE_PROMPT_VERSION, { result: read.data, raw: read.raw, model });
+      const out = hasLineText(pages) ? await readNoticeByLines({ ...args, pages }) : await readNotice(args);
+      usage = out.usage; latencyMs = out.latencyMs;
+      r = { data: out.data, raw: out.raw };
+      if (worthSharing(out.data)) await saveRead(admin, 'extract', shareKeys(keys, read), roleKey, NOTICE_PROMPT_VERSION, { result: out.data, raw: out.raw, model });
     }
     // Cargo escolhido na lista: nome e demais cargos vêm da escolha, não da leitura.
     if (p.exact && p.roleHint) {

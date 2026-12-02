@@ -39,12 +39,18 @@ export const nextQuestions = (taskId: string, count = 5, exclude: string[] = [],
 // fica no banco e é servida depois, sem novos créditos.
 const PREFETCH_TTL_MS = 45 * 60_000;
 const prefetched = new Map<string, { at: number; result: Promise<NextResult> }>();
-export function prefetchQuestions(taskId: string) {
+export function prefetchQuestions(taskId: string): Promise<unknown> {
   const p = prefetched.get(taskId);
-  if (p && Date.now() - p.at < PREFETCH_TTL_MS) return;
+  if (p && Date.now() - p.at < PREFETCH_TTL_MS) return p.result.catch(() => {});
   const result = nextQuestions(taskId, 1, [], 5);
   result.catch(() => prefetched.delete(taskId));
   prefetched.set(taskId, { at: Date.now(), result });
+  return result.catch(() => {});
+}
+// Todas as tarefas do dia, uma de cada vez (a primeira é a próxima). Além da questão guardada aqui, a primeira busca de cada
+// sessão deixa no servidor o mapa de assuntos, a medição e a triagem: a busca de verdade, mais tarde, pula essa parte.
+export async function prefetchDay(taskIds: string[]) {
+  for (const id of taskIds) await prefetchQuestions(id);
 }
 export function takePrefetched(taskId: string): Promise<NextResult> | null {
   const p = prefetched.get(taskId);

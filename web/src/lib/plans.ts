@@ -52,6 +52,8 @@ async function invoke<T>(name: string, body: Record<string, unknown>, tries = 3)
   }
 }
 
+const SESSIONS_PARALLEL = 8;
+
 // Executa tarefas com no máximo `n` em paralelo.
 async function pool<T>(items: T[], n: number, fn: (item: T) => Promise<void>) {
   const queue = [...items];
@@ -100,7 +102,9 @@ export async function generatePlan(noticeId: string, inputs: PlanInputs, onProgr
   const counts = theoryPlan(base), sessions: Record<string, Session[]> = {};
   let done = 0;
   onProgress({ step: 'sessions', done, total: base.subjects.length });
-  await pool(base.subjects, 4, async (s) => {
+  // 8 matérias por vez (eram 4): cada uma leva ~20 s, e um edital de 15 matérias cai de ~80 s para ~45 s. Nenhum 429 do
+  // Gemini em 30 dias com pico de 16 chamadas por minuto; se vier, invoke espera e tenta de novo.
+  await pool(base.subjects, SESSIONS_PARALLEL, async (s) => {
     const n = counts[s.id]!.days;
     try {
       const r = await invoke<{ sessions: Session[] }>('plan-design', {

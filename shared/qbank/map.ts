@@ -118,7 +118,7 @@ export interface MapDeps {
   materias: (q: string) => Promise<string[]>;
   assuntosOf: (materia: string) => Promise<string[]>;
   // quick: escolha simples (qual matéria), com raciocínio baixo; a escolha de assuntos usa o raciocínio normal.
-  ai: <T>(schema: z.ZodType<T>, jsonSchema: unknown, prompt: string, opts?: { quick?: boolean }) => Promise<T>;
+  ai: <T>(schema: z.ZodType<T>, jsonSchema: unknown, prompt: string, opts?: { quick?: boolean; hedgeMs?: number }) => Promise<T>;
   // Busca parcial de assuntos dentro da matéria (opcional; sem ela, só o pré-filtro local).
   assuntosMatching?: (materia: string, q: string) => Promise<string[]>;
 }

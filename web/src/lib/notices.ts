@@ -53,6 +53,18 @@ async function sha256Hex(bytes: ArrayBuffer) {
 
 export const MAX_PDF_BYTES = 20 * 1024 * 1024;
 
+// Texto do edital lido no navegador durante o envio (PDF.js), por arquivo enviado nesta visita: vai junto nos pedidos à
+// função, que assim não extrai o texto (um edital grande passava dos 2 s de CPU dela). Falha, demora ou arquivo enviado em
+// outra visita: vai sem, e o servidor lê o PDF.
+const PAGES_WAIT_MS = 20_000;
+const pagesByFile = new Map<string, Promise<string[] | null>>();
+const readPages = (bytes: ArrayBuffer) => import('./pdfjs.ts').then((m) => m.extractPages(bytes)).catch(() => null);
+async function withPages(fileId: string, body: Record<string, unknown>) {
+  const read = pagesByFile.get(fileId);
+  const pages = read ? await Promise.race([read, new Promise<null>((r) => setTimeout(() => r(null), PAGES_WAIT_MS))]) : null;
+  return pages?.length ? { ...body, pages } : body;
+}
+
 // Cria o edital e envia o PDF ao bucket privado. A leitura começa depois que o candidato escolhe o cargo.
 export async function uploadNoticeFile(file: File): Promise<{ noticeId: string; fileId: string }> {
   if (file.type && file.type !== 'application/pdf') throw new Error('O arquivo precisa ser um PDF.');
@@ -60,12 +72,13 @@ export async function uploadNoticeFile(file: File): Promise<{ noticeId: string; 
   const { data: userData } = await supabase.auth.getUser();
   const uid = userData.user?.id;
   if (!uid) throw new Error('Entre na sua conta para enviar o edital.');
-  const bytes = await file.arrayBuffer(), sha = await sha256Hex(bytes);
+  const bytes = await file.arrayBuffer(), sha = await sha256Hex(bytes), pages = readPages(bytes);
   const notice = must(await supabase.from('notices').insert({ title: file.name.replace(/\.pdf$/i, '').slice(0, 160) }).select('id').single()) as { id: string };
   const path = `${uid}/${notice.id}/${sha}.pdf`;
   const up = await supabase.storage.from('editais').upload(path, bytes, { contentType: 'application/pdf', upsert: false });
   if (up.error) throw new Error(`Falha no envio do PDF: ${up.error.message}`);
   const row = must(await supabase.from('notice_files').insert({ notice_id: notice.id, storage_path: path, sha256: sha, size_bytes: file.size }).select('id').single()) as { id: string };
+  pagesByFile.set(row.id, pages);
   return { noticeId: notice.id, fileId: row.id };
 }
 
@@ -87,11 +100,12 @@ async function invokeExtract<T>(body: Record<string, unknown>): Promise<T> {
 
 // Cargos do edital (quadro de cargos e vagas), para o candidato escolher o dele.
 export const listNoticeRoles = (noticeId: string, fileId: string) =>
-  invokeExtract<{ roles: NoticeRole[] }>({ noticeId, fileId, action: 'roles' }).then((r) => r.roles);
+  withPages(fileId, { noticeId, fileId, action: 'roles' }).then((body) => invokeExtract<{ roles: NoticeRole[] }>(body)).then((r) => r.roles);
 
 // Dispara a leitura completa. Com `chosen`, o cargo veio da lista: nome literal, código e os demais cargos.
 export const startNoticeReading = (noticeId: string, fileId: string, role: string, chosen?: { code: string; otherRoles: string[] }) =>
-  invokeExtract<{ jobId: string }>({ noticeId, fileId, roleHint: role, ...(chosen ? { exact: true, roleCode: chosen.code, otherRoles: chosen.otherRoles } : {}) }).then((r) => r.jobId);
+  withPages(fileId, { noticeId, fileId, roleHint: role, ...(chosen ? { exact: true, roleCode: chosen.code, otherRoles: chosen.otherRoles } : {}) })
+    .then((body) => invokeExtract<{ jobId: string }>(body)).then((r) => r.jobId);
 
 // Acompanha o job até terminar (a leitura leva de 30 s a 2 min).
 export const useJob = (jobId: string | undefined) => useQuery({

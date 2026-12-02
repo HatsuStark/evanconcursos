@@ -2,6 +2,7 @@
 // caderno de erros (revisão em 1, 7 e 30 dias) e flashcards. Usado por "questions" e "practice".
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { generateJson, type GeminiUsage } from '../../../shared/ai/gemini.ts';
+import { hedged } from '../../../shared/ai/hedge.ts';
 import { QuestClient, type QuestQuestion } from '../../../shared/qbank/client.ts';
 import { normalizeText } from '../../../shared/ai/notice.ts';
 import { genericSubject } from '../../../shared/qbank/materias.ts';
@@ -125,10 +126,16 @@ export function mapDeps(admin: SupabaseClient, quest: QuestClient, usage: Gemini
       await admin.from('qbank_assunto_lists').upsert({ materia, assuntos: list, fetched_at: new Date().toISOString() });
       return list;
     },
+    // hedgeMs: pedido em dobro depois desse tempo (chamadas curtas em que o estudante espera); o consumo das duas conta.
+    // Cada cópia desiste em 60 s, longe do corte de 150 s da função.
     ai: async (schema, jsonSchema, prompt, opts) => {
-      const r = await generateJson({ apiKey, model, schema, jsonSchema, parts: [{ text: prompt }], ...(opts?.quick ? { thinkingLevel: 'low' as const } : {}) });
-      usage.inputTokens += r.usage.inputTokens; usage.outputTokens += r.usage.outputTokens; usage.thinkingTokens += r.usage.thinkingTokens;
-      return r.data;
+      const run = async () => {
+        const r = await generateJson({ apiKey, model, schema, jsonSchema, parts: [{ text: prompt }], ...(opts?.quick ? { thinkingLevel: 'low' as const } : {}),
+          ...(opts?.hedgeMs ? { timeoutMs: 60_000 } : {}) });
+        usage.inputTokens += r.usage.inputTokens; usage.outputTokens += r.usage.outputTokens; usage.thinkingTokens += r.usage.thinkingTokens;
+        return r.data;
+      };
+      return opts?.hedgeMs ? hedged(run, opts.hedgeMs) : run();
     },
   };
 }

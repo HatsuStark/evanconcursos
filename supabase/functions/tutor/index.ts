@@ -11,6 +11,7 @@
 // A aula é reaproveitada entre sessões e estudantes com o mesmo tema, fontes e banca (tutor_lessons).
 import type { z } from 'zod';
 import { GeminiError, generateJson, type GeminiUsage } from '../../../shared/ai/gemini.ts';
+import { hedged } from '../../../shared/ai/hedge.ts';
 import { normalizeText } from '../../../shared/ai/notice.ts';
 import { missingMark } from '../../../shared/ai/marks.ts';
 import { lawKeys, topicKeys } from '../../../shared/ai/guide.ts';
@@ -95,21 +96,8 @@ function remaining(deadline: number) {
   if (left < 8_000) throw new Error('Tempo esgotado ao preparar a aula.');
   return left;
 }
-
-// Pedido em dobro contra a cauda de latência: a mesma chamada curta ora volta em 7 s, ora em 70 s (medido em 2026-12-01,
-// com o Gemini lento). Sem resposta em `after` ms, sai uma segunda cópia e vale a primeira que chegar; o uso das duas é
-// contado (cada `run` soma o seu). Só para chamadas pequenas (esqueleto, revisor, blocos da revisão), onde a cópia é barata.
-function hedged<T>(run: () => Promise<T>, after: number): Promise<T> {
-  return new Promise((resolve, reject) => {
-    let done = false, live = 0, timer: ReturnType<typeof setTimeout> | undefined;
-    const go = () => {
-      live++;
-      run().then((v) => { if (!done) { done = true; clearTimeout(timer); resolve(v); } }, (e) => { if (--live === 0 && !done) { done = true; clearTimeout(timer); reject(e); } });
-    };
-    go();
-    timer = setTimeout(() => { if (!done) go(); }, after);
-  });
-}
+// Pedido em dobro (shared/ai/hedge.ts) só nas chamadas pequenas (esqueleto, revisor, blocos da revisão): a mesma chamada
+// ora volta em 7 s, ora em 70 s (2026-12-01), e a cópia é barata.
 const HEDGE_SMALL_MS = 15_000, HEDGE_REVIEW_MS = 25_000;
 
 // Raciocínio do revisor. Médio segura mais gabarito errado, mas custava 80 a 100 s por conferência (medido em
