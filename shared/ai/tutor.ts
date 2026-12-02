@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { MARK_RULE, missingMark } from './marks.ts';
 import { unverifiedLawRefs, type ProvidedArticle } from './guide.ts';
 import type { LawEntry } from '../legal/registry.ts';
-import { LETTERS, matchesText, type ConceptScheme, type TutorConcept, type TutorLesson, type TutorQuestion, type WorkedExample } from '../domain/tutor.ts';
+import { LETTERS, matchesText, normalizeAnswer, type ConceptScheme, type TutorConcept, type TutorLesson, type TutorQuestion, type WorkedExample } from '../domain/tutor.ts';
 
 // v2: explicação autossuficiente (cartão do modo iniciante), construção com andaime, regras de distratores e de
 // certo/errado, alternativas embaralhadas no servidor.
@@ -12,8 +12,10 @@ import { LETTERS, matchesText, type ConceptScheme, type TutorConcept, type Tutor
 // v5: mnemônico e esquema visual (comparação ou passos) por conceito.
 // v6: etapa de desafio (3 perguntas difíceis no nível da banca, para quem está indo bem) e verificação final mais exigente
 // (casos e comparações, nada de definição): nas aulas v5, 9 em 10 acertos de primeira até na verificação final.
+// As regras de distratores fortes (OPTION_RULES) entraram sem trocar a versão da aula: trocar invalidaria todo o cache.
+// review-v4: distratores fortes e enunciado de lacuna/curta que não lista as opções (pergunta binária vira C/E).
 export const TUTOR_PROMPT_VERSION = 'tutor-v7';
-export const TUTOR_REVIEW_VERSION = 'tutor-review-v3';
+export const TUTOR_REVIEW_VERSION = 'tutor-review-v4';
 export const TUTOR_GRADE_VERSION = 'tutor-grade-v1';
 export const TUTOR_PICK_VERSION = 'tutor-pick-v1';
 
@@ -187,12 +189,17 @@ export function mergeDetails(skeleton: TutorSkeleton, details: TutorDetails | nu
   };
 }
 
+// Opções fortes: só quem domina o conceito descarta as erradas. Vale para a aula e para a revisão.
+const OPTION_RULES = `- Lacuna e curta NUNCA listam candidatos no enunciado ("é adversidade ou concessão?", "trata-se de X, Y ou Z?"): a escolha fica só nas opções. Se a dúvida real é entre duas coisas, faça certo_errado.
+- Cada opção errada é a confusão real daquele conceito (o instituto vizinho, a exceção trocada, o termo que o candidato mistura com a resposta), não só algo da mesma categoria; nenhuma pode ser descartada sem saber o conteúdo.`;
+
 const FORMAT_RULES = (p: TutorInput) => `Formatos (escolha o melhor para cada ponto; não precisa usar todos, mas varie):
 - multipla: 4 ou 5 alternativas plausíveis, uma só correta, com "erros" explicando cada errada.
 - certo_errado: afirmação para julgar (ótimo para leis, exceções e conceitos)${/certo/i.test(p.format) ? '; é o formato da banca, use bastante' : ''}.
 - lacuna: frase com "___" no lugar da palavra-chave; a resposta é uma palavra ou expressão curta e única. O candidato completa escolhendo entre a resposta e os 3 distratores.
 - curta: pergunta direta cuja resposta é um termo ou expressão (até 8 palavras); o candidato escolhe entre a resposta e os 3 distratores.
 - distratores (lacuna e curta): do mesmo tipo e tamanho da resposta (outro princípio, outro prazo, outro órgão, o instituto vizinho), cada um claramente errado para quem domina o conceito, nunca sinônimo da resposta.
+${OPTION_RULES}
 - ordenacao: etapas, procedimentos ou sequências; itens na ordem correta (a tela embaralha).
 Estilos: conceito, situacao (caso prático), erro (achar o erro numa afirmação que parece certa), comparacao (institutos parecidos), aplicacao (aplicar a regra).
 Distratores e afirmações:
@@ -261,6 +268,8 @@ ${context(p)}
 Reprove (aprovada: false) a pergunta que tiver QUALQUER destes problemas:
 - gabarito errado, discutível ou desatualizado; mais de uma alternativa defensável; lacuna ou resposta curta com outra resposta correta que não esteja entre as aceitas;
 - opção errada (distrator) que também esteja correta ou seja sinônimo da resposta;
+- opção errada que se descarta sem saber o conteúdo (de outra categoria, absurda, ou fora das possibilidades que o enunciado aponta);
+- lacuna ou resposta curta cujo enunciado lista os candidatos ("é X ou Y?"), o que reduz a escolha a elas;
 - afirmação de certo/errado que dependa de interpretação, ou cujo erro seja só de português;
 - contradição com os trechos de lei fornecidos, ou cita artigo, lei, súmula ou jurisprudência que não está nos trechos;
 - enunciado ambíguo, confuso ou que entrega a resposta; explicação que não sustenta o gabarito;
@@ -301,6 +310,7 @@ Conceitos (id — matéria — nome: ideia central [base]; perguntas já vistas,
 ${concepts.map((c) => `${c.id} — ${c.subject}${c.banca ? ` (banca ${c.banca})` : ''} — ${c.nome}: ${c.essencial}${c.base ? ` [${c.base}]` : ''}${c.level === 'atencao' ? ' (o candidato tem dificuldade aqui: cobre o ponto central)' : ''}${c.recent.length ? `\n   já vistas: ${c.recent.slice(-5).map((r) => `"${r.slice(0, 160)}"`).join(' | ')}` : ''}`).join('\n')}
 Monte exatamente uma pergunta por conceito (id da pergunta = "v" + número; conceito = id do conceito; etapa "revisao"), com formulação e ângulo diferentes das já vistas (outro caso, o inverso da regra, a exceção). Varie os formatos entre os conceitos e prefira os que exigem lembrar (curta, lacuna, certo_errado). Distratores de multipla representam confusões reais; afirmação errada de certo_errado erra em um ponto só e relevante.
 Formatos: multipla (4 ou 5 alternativas, "erros" por alternativa), certo_errado (gabarito C ou E), lacuna (frase com "___"), curta (resposta de até 8 palavras), ordenacao (itens na ordem correta). Lacuna e curta trazem 3 distratores (respostas erradas plausíveis, do mesmo tipo e tamanho).
+${OPTION_RULES}
 Regras: uma única resposta correta; a pergunta não entrega a resposta; relembrar resume em 2 ou 3 frases concretas a regra cobrada, sem resolver a pergunta; explicacao em até 4 frases, sem citar letras de alternativas (elas são embaralhadas). ${law.length ? 'Cite artigos SOMENTE dos trechos fornecidos.' : 'Não cite números de artigos.'} Não cite jurisprudência nem doutrina; não invente leis, prazos ou números. Sem markdown. ${MARK_RULE}`.replace(/\n{2,}/g, '\n');
 }
 
@@ -336,6 +346,17 @@ export function structureProblem(q: TutorQuestion, conceptIds: Set<string>): str
   return null;
 }
 
+// Lacuna ou curta cujo enunciado já traz duas ou mais das opções ("é adversidade ou concessão?"): a escolha fica
+// reduzida a elas e as demais se descartam sem saber nada. A resposta certa conta uma vez, com as variações aceitas.
+const plain = (s: string) => ` ${normalizeAnswer(s)} `;
+export function listsOptions(q: Pick<TutorQuestion, 'formato' | 'enunciado' | 'gabarito' | 'aceitas' | 'distratores'>) {
+  if (q.formato !== 'lacuna' && q.formato !== 'curta') return false;
+  const text = plain(q.enunciado);
+  const has = (o: string) => { const w = normalizeAnswer(o); return w.length >= 3 && text.includes(` ${w} `); };
+  const right = [q.gabarito, ...q.aceitas].some(has) ? 1 : 0;
+  return right + (q.distratores ?? []).filter(has).length >= 2;
+}
+
 // Alternativas em ordem embaralhada (sempre a mesma para a mesma pergunta): a IA tende a pôr o gabarito em B ou C.
 // "erros" acompanha cada alternativa.
 export function shuffleOptions(q: Pick<TutorQuestion, 'id' | 'enunciado' | 'alternativas' | 'gabarito' | 'erros'>) {
@@ -368,7 +389,7 @@ export function cleanQuestions(questions: TutorQuestion[], o: { concepts: Pick<T
       erros: raw.formato === 'multipla' ? raw.alternativas.map((_, i) => raw.erros[i] ?? '') : [],
     };
     // Comando que fala em termo "destacado" sem nada marcado não tem como ser respondido.
-    const problem = structureProblem(q, ids) ?? (missingMark(q.enunciado) ? 'destaque sem marcação' : null);
+    const problem = structureProblem(q, ids) ?? (missingMark(q.enunciado) ? 'destaque sem marcação' : null) ?? (listsOptions(q) ? 'enunciado lista as opções' : null);
     if (problem) { dropped.push({ id: q.id, motivo: problem }); continue; }
     if (q.formato === 'multipla' && o.shuffle !== false) Object.assign(q, shuffleOptions(q));
     const text = [q.enunciado, ...q.alternativas, q.gabarito, q.dica ?? '', q.relembrar ?? '', q.explicacao, ...q.erros].join('\n');

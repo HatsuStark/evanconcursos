@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { LETTERS, type TutorQuestion } from '../domain/tutor.ts';
-import { applyVerdicts, cleanConcepts, cleanExample, cleanScheme, cleanQuestions, lessonUsable, shuffleOptions, tutorCacheKey, tutorQuestionsPrompt } from './tutor.ts';
+import { applyVerdicts, cleanConcepts, cleanExample, cleanScheme, cleanQuestions, lessonUsable, listsOptions, shuffleOptions, tutorCacheKey, tutorQuestionsPrompt } from './tutor.ts';
 
 const concepts = [{ id: 'c1', nome: 'Legalidade', essencial: '', explicacao: '', outro_jeito: '', base: '' }];
 const q = (id: string, extra: Partial<TutorQuestion> = {}): TutorQuestion => ({
@@ -134,5 +134,30 @@ describe('roteiro em duas partes', () => {
     const input = { banca: 'VUNESP', cargo: '', subject: 'Direito Administrativo', title: 'Atos', topics: [], law: [], format: '' };
     expect(prompt(input, sk, 'construcao')).not.toMatch(/ids r1/);
     expect(prompt(input, sk, 'reforco')).toMatch(/SÓ as de reforço \(ids r1…\)/);
+  });
+});
+
+describe('listsOptions', () => {
+  const curta = (enunciado: string, extra: Partial<TutorQuestion> = {}) => q('v1', { formato: 'curta', enunciado, alternativas: [], gabarito: 'adversidade', aceitas: ['adversativa'], erros: [], distratores: ['concessão', 'explicação', 'conclusão'], ...extra });
+
+  it('pega o enunciado que oferece a resposta e um distrator', () => {
+    expect(listsOptions(curta("No período 'O prazo transcorreu, contudo a intimação valeu', a conjunção estabelece relação de adversidade ou de concessão?"))).toBe(true);
+  });
+  it('pega dois distratores no enunciado, sem acento e em maiúsculas', () => {
+    expect(listsOptions(curta('A relação é de CONCESSAO ou de Conclusao?'))).toBe(true);
+  });
+  it('deixa passar a pergunta que não lista opções ou cita só uma', () => {
+    expect(listsOptions(curta("Que relação a conjunção 'contudo' estabelece?"))).toBe(false);
+    expect(listsOptions(curta('Diferente da concessão, que relação o "contudo" marca?'))).toBe(false);
+  });
+  it('ignora palavra que só contém a opção e formatos fechados', () => {
+    expect(listsOptions(curta('As concessões e as conclusões do texto: que relação há?'))).toBe(false);
+    expect(listsOptions(curta('É adversidade ou concessão?', { formato: 'certo_errado' }))).toBe(false);
+  });
+  it('cleanQuestions descarta a lacuna que lista as opções', () => {
+    const lac = q('f1', { formato: 'lacuna', enunciado: 'Entre legalidade e moralidade, o princípio da ___ obriga o agente a agir conforme a lei.', alternativas: [], gabarito: 'legalidade', aceitas: [], erros: [], distratores: ['moralidade', 'publicidade', 'eficiência'] });
+    const { kept, dropped } = cleanQuestions([lac], { concepts, provided, subject: 'Direito Administrativo' });
+    expect(kept).toHaveLength(0);
+    expect(dropped[0]?.motivo).toBe('enunciado lista as opções');
   });
 });
