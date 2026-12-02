@@ -85,8 +85,9 @@ export const GENERATIONS_PER_WEEKLY_TASK = 1;
 export const MAX_THEMES = 8, MAX_SOURCE_CHARS = 60_000, MAX_ERROR_QUESTIONS = 10;
 
 // Blocos de narração: segmentos seguidos viram um bloco até uma pausa longa (pergunta) ou este tamanho.
-// 1000 caracteres ≈ 1 min de fala, o tamanho que a guide-voice já gera dentro do limite de CPU da Edge Function.
-export const BLOCK_MAX_CHARS = 1000, BLOCK_BREAK_PAUSE_MS = 2500;
+// 600 caracteres ≈ 35 s de fala. Com 1000 (≈ 1 min), a conversão para MP3 de um bloco passava dos 2 s de CPU da Edge
+// Function em 5 de 105 blocos (26–28/11/2026): a função caía, o bloco era narrado de novo e a revisão atrasava.
+export const BLOCK_MAX_CHARS = 600, BLOCK_BREAK_PAUSE_MS = 2500;
 
 // Montagem: introdução musical antes da primeira fala e encerramento depois da última (iguais nas duas versões, para
 // a troca entre elas manter a posição).
