@@ -311,7 +311,7 @@ function StudyView({ d }: { d: StudyData }) {
             </div>
           )}
           {tab === 'videos' ? null
-            : tab === 'questoes' ? <QuestionsPanel source={{ kind: 'task', taskId: d.task.id, planId: d.task.plan_id }} goal={d.task.goal_questions} answered={mine.length} />
+            : tab === 'questoes' ? <QuestionsPanel source={{ kind: 'task', taskId: d.task.id, planId: d.task.plan_id, mixed: !d.task.session_id && (d.task.kind === 'consolidation' || d.task.kind === 'final_review') }} goal={d.task.goal_questions} answered={mine.length} />
             : tab === 'pente' ? <PenteFinoPanel taskId={d.task.id} />
             : tab === 'lei' ? <LawReader refs={lawRefs} own={own} missing={missing} />
             : tab === 'juris' ? <JurisPanel taskId={d.task.id} own={own} />

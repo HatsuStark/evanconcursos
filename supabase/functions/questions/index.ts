@@ -82,22 +82,28 @@ Deno.serve(async (req) => {
     // Questões da semana (etapa da revisão semanal, `mode: 'mixed'`): cada pedido sorteia um tema já estudado (os da semana
     // primeiro, o mais fraco pesa mais; pickPracticeTheme) e segue a busca normal da sessão dele. A questão volta marcada com
     // o tema (fromSession): a resposta conta para ele. `avoid`: o tema da questão anterior e os que não renderam questão.
-    const mixed = body.action === 'next' && task?.kind === 'weekly_review' && body.mode === 'mixed';
+    // Reforço sem sessão própria ("questões dos pontos fracos", revisão final da matéria): o mesmo sorteio, só entre os temas
+    // já estudados da matéria da tarefa. Assim valem o mapa de assuntos, a triagem e as inéditas da IA do tema; antes a busca
+    // ficava em 3 assuntos e, esgotados, a tarefa ficava sem questão. Sem tema concluído na matéria, segue a busca antiga.
+    const reinforce = body.action === 'next' && !!task && !task.session_id && !!task.subject_id && (task.kind === 'consolidation' || task.kind === 'final_review');
+    const mixed = body.action === 'next' && ((task?.kind === 'weekly_review' && body.mode === 'mixed') || reinforce);
     let practiceFrom: string | null = null;
+    // O aprofundamento conta para o tema de origem.
+    const themes = new Map<string, { subjectId: string; doneAt: string; attempts: number; correct: number }>(), baseOf = new Map<string, string>();
     if (mixed && task) {
       const { data: doneRows } = await auth.client.from('tasks').select('done_at, session:study_sessions(id, source_session_id, subject_id)')
         .eq('plan_id', task.plan_id).eq('kind', 'theory').not('done_at', 'is', null).not('session_id', 'is', null).limit(3000);
-      // O aprofundamento conta para o tema de origem.
-      const themes = new Map<string, { subjectId: string; doneAt: string; attempts: number; correct: number }>(), baseOf = new Map<string, string>();
       for (const r of (doneRows ?? []) as unknown as { done_at: string; session: { id: string; source_session_id: string | null; subject_id: string } | null }[]) {
-        if (!r.session) continue;
+        if (!r.session || (reinforce && r.session.subject_id !== task.subject_id)) continue;
         const base = r.session.source_session_id ?? r.session.id;
         baseOf.set(r.session.id, base);
         const t = themes.get(base);
         if (!t) themes.set(base, { subjectId: r.session.subject_id, doneAt: r.done_at, attempts: 0, correct: 0 });
         else if (r.done_at > t.doneAt) t.doneAt = r.done_at;
       }
-      if (!themes.size) return json(200, { questions: [], reason: 'sem-temas' });
+      if (!themes.size && !reinforce) return json(200, { questions: [], reason: 'sem-temas' });
+    }
+    if (mixed && task && themes.size) {
       const { data: tries } = await admin.from('question_attempts').select('session_id, correct').eq('owner_id', auth.user.id).eq('plan_id', task.plan_id)
         .not('session_id', 'is', null).order('created_at', { ascending: false }).limit(10000);
       for (const a of tries ?? []) {

@@ -18,7 +18,7 @@ import { QuestionBody } from './QuestionBody.tsx';
 
 // De onde vêm as questões: tarefa do cronograma, busca livre, uma questão pelo ID, revisão do caderno de erros ou uma
 // lista já escolhida para a tarefa (as questões reais de um conceito da Aula guiada: contam na meta como as da tarefa).
-// mixed: questões da semana na revisão semanal (temas já estudados, misturados; cada questão conta para o tema dela).
+// mixed: questões da semana na revisão semanal e reforço sem sessão (temas já estudados, misturados; cada questão conta para o tema dela).
 export type Source = { kind: 'task'; taskId: string; planId: string; mixed?: boolean } | { kind: 'free'; filters: FreeFilters } | { kind: 'id'; qid: string } | { kind: 'review' }
   | { kind: 'list'; taskId: string; planId: string; questions: Question[] };
 const taskOf = (s: Source) => (s.kind === 'task' || s.kind === 'list' ? s : null);
@@ -99,8 +99,10 @@ export function QuestionsPanel({ source, goal = 0, answered = 0, paged = false }
       // Tarefa do cronograma: uma questão por vez (as do aquecimento vêm todas no começo). Enquanto o estudante responde
       // uma, chega só a seguinte: questão que ele não vai abrir não gasta créditos.
       // A primeira pode já ter sido adiantada pela tela de estudo.
-      const pre = source.kind === 'task' && !source.mixed && !queueRef.current.length ? takePrefetched(source.taskId) : null;
-      const r = source.kind === 'task' && source.mixed ? await nextMixed(source.taskId, initial ? 1 : Math.min(2, Math.max(1, needRef.current)), queueRef.current)
+      // No reforço (mixed), a antecipada já vem de um tema sorteado (from); na revisão semanal ela não serve (sem from).
+      const pre = source.kind === 'task' && !queueRef.current.length ? takePrefetched(source.taskId) : null;
+      const preMixed = source.kind === 'task' && source.mixed && pre ? await pre.then((x) => (x.questions.length && x.from ? x : null), () => null) : null;
+      const r = source.kind === 'task' && source.mixed ? preMixed ?? await nextMixed(source.taskId, initial ? 1 : Math.min(2, Math.max(1, needRef.current)), queueRef.current)
         : source.kind === 'task' ? (pre && await pre.catch(() => null)) || await nextQuestions(source.taskId, initial ? 1 : Math.min(2, Math.max(1, needRef.current)), queueRef.current.map((q) => q.qid), 5)
         : source.kind === 'free' ? await searchFree(source.filters, Math.max(sizeRef.current, 5), queueRef.current.map((q) => q.qid))
         : source.kind === 'list' ? { questions: source.questions, reason: 'lista' as string | null }
