@@ -23,9 +23,38 @@ describe('QuestClient.questao', () => {
     expect(c.credits).toBe(0);
   });
 
-  it('outras falhas continuam sendo erro', async () => {
+  it('outras falhas continuam sendo erro (depois de 3 tentativas)', async () => {
+    vi.useFakeTimers();
     reply(500, { message: 'falhou' });
-    await expect(new QuestClient('k', 0).questao('1')).rejects.toThrow('500');
+    const p = expect(new QuestClient('k', 0).questao('1')).rejects.toThrow('500');
+    await vi.runAllTimersAsync();
+    await p;
+    expect(fetch).toHaveBeenCalledTimes(3);
+    vi.useRealTimers();
+  });
+
+  it('401 passageiro (chave certa) tenta de novo e segue', async () => {
+    vi.useFakeTimers();
+    const f = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ message: 'API key inválida ou ausente.' }), { status: 401 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ data: { id: '9', gabarito: 'A' } }), { status: 200 }));
+    vi.stubGlobal('fetch', f);
+    const p = new QuestClient('k', 0).questao('9');
+    await vi.runAllTimersAsync();
+    expect((await p)?.id).toBe('9');
+    expect(f).toHaveBeenCalledTimes(2);
+    vi.useRealTimers();
+  });
+
+  it('queda de rede tenta de novo', async () => {
+    vi.useFakeTimers();
+    const f = vi.fn().mockRejectedValueOnce(new TypeError('fetch failed'))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ data: { id: '9', gabarito: 'A' } }), { status: 200 }));
+    vi.stubGlobal('fetch', f);
+    const p = new QuestClient('k', 0).questao('9');
+    await vi.runAllTimersAsync();
+    expect((await p)?.id).toBe('9');
+    vi.useRealTimers();
   });
 });
 

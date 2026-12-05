@@ -30,7 +30,19 @@ export class QuestClient {
     const wait = this.last + this.minIntervalMs - Date.now();
     if (wait > 0) await new Promise((r) => setTimeout(r, wait));
     this.last = Date.now();
-    const res = await fetch(url, { headers: { 'X-API-Key': this.key } });
+    // 401 com a chave certa e 5xx aparecem de vez em quando na Quest (em 2026-12-02, falhas e sucessos na mesma hora):
+    // tenta de novo mais 2 vezes, com pausa curta, antes de mostrar erro ao estudante. Queda de rede também.
+    const transient = (s: number) => s === 401 || s >= 500;
+    let res: Response;
+    try { res = await fetch(url, { headers: { 'X-API-Key': this.key } }); } catch (e) {
+      if (attempt < 3) { await new Promise((r) => setTimeout(r, 700 * attempt)); return this.get<T>(path, params, attempt + 1); }
+      throw e;
+    }
+    if (transient(res.status) && attempt < 3) {
+      await res.body?.cancel().catch(() => {});
+      await new Promise((r) => setTimeout(r, 700 * attempt));
+      return this.get<T>(path, params, attempt + 1);
+    }
     if (res.status === 429 && attempt < 4) {
       const after = Number(res.headers.get('retry-after'));
       await new Promise((r) => setTimeout(r, after > 0 ? Math.min(after, 60) * 1000 : 5000 * attempt));

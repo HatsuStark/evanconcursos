@@ -23,13 +23,16 @@ export function hotLaws(refs: LawRef[], articles: { lawKey: string; label: strin
   });
 }
 
-export async function ensureHot(admin: SupabaseClient, ownerId: string, input: HotInput): Promise<HotTopics | null> {
+const HOT_TIMEOUT_MS = 30_000;
+// waitMs: quanto quem pede espera. Passado o prazo, segue sem a lista (null) e a geração continua até gravar o cache, para a
+// próxima apostila do tema. Em 2026-12-03 a IA levou mais de 30 s cinco vezes seguidas e atrasou a apostila nesse tempo todo.
+export async function ensureHot(admin: SupabaseClient, ownerId: string, input: HotInput, waitMs = HOT_TIMEOUT_MS): Promise<HotTopics | null> {
   const key = await sha256Hex(JSON.stringify([normalizeText(input.banca), normalizeText(input.subject), normalizeText(input.title), input.laws.map((l) => l.ref)]));
   const { data: hit } = await admin.from('hot_topics').select('result').eq('cache_key', key).eq('prompt_version', HOT_PROMPT_VERSION).maybeSingle();
   if (hit) return HotTopics.parse(hit.result);
   const model = defaultModel(), started = Date.now();
-  try {
-    const r = await generateJson({ apiKey: keyFor(model), model, schema: HotTopics, jsonSchema: hotJsonSchema(), temperature: 0.1, thinkingLevel: 'low', timeoutMs: 30_000, parts: [{ text: hotPrompt(input) }] });
+  const job = (async () => { try {
+    const r = await generateJson({ apiKey: keyFor(model), model, schema: HotTopics, jsonSchema: hotJsonSchema(), temperature: 0.1, thinkingLevel: 'low', timeoutMs: HOT_TIMEOUT_MS, parts: [{ text: hotPrompt(input) }] });
     const result: HotTopics = { temas: r.data.temas.map((t) => t.trim().slice(0, 120)).filter(Boolean).slice(0, MAX_HOT_THEMES), artigos: r.data.artigos.map((a) => a.trim().slice(0, 60)).filter(Boolean).slice(0, MAX_HOT_ARTICLES) };
     await admin.from('hot_topics').upsert({ cache_key: key, prompt_version: HOT_PROMPT_VERSION, model, result }, { onConflict: 'cache_key,prompt_version' });
     await logUsage(admin, { ownerId, operation: 'hot_topics', model, promptVersion: HOT_PROMPT_VERSION, usage: r.usage, latencyMs: Date.now() - started, status: 'ok' });
@@ -38,5 +41,6 @@ export async function ensureHot(admin: SupabaseClient, ownerId: string, input: H
     const message = err instanceof Error ? err.message : String(err);
     await logUsage(admin, { ownerId, operation: 'hot_topics', model, promptVersion: HOT_PROMPT_VERSION, usage: err instanceof GeminiError ? err.usage : null, latencyMs: Date.now() - started, status: 'error', error: message });
     return null;
-  }
+  } })();
+  return waitMs >= HOT_TIMEOUT_MS ? job : Promise.race([job, new Promise<null>((r) => setTimeout(() => r(null), waitMs))]);
 }

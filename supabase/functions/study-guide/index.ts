@@ -107,6 +107,9 @@ async function boardEvidence(admin: Admin, ownerId: string, ctx: GuideContext): 
   }
 }
 
+// Espera máxima pelos mais cobrados antes de escrever: sem eles a apostila só perde os destaques.
+const HOT_WAIT_MS = 12_000;
+
 // Tempo que resta até o prazo; pouco demais para uma chamada à IA, falha já (e o catch grava o estado certo).
 function remaining(deadline: number) {
   const left = deadline - Date.now();
@@ -118,7 +121,7 @@ async function generate(admin: Admin, ownerId: string, jobId: string, ctx: Guide
   const { key, articles, cargo, duties, otherRoles } = ctx;
   const { model, apiKey } = aiFor('guide'), started = Date.now();
   // Destaques dos mais cobrados e seções sem trecho: só no prompt (a chave do cache não muda).
-  const hot = await ensureHot(admin, ownerId, ctx.hot);
+  const hot = await ensureHot(admin, ownerId, ctx.hot, HOT_WAIT_MS);
   const notes = [hotGuideNote(hot), ctx.omitted.length ? `A sessão tem mais artigos do que os trechos acima; ficaram de fora estas seções: ${ctx.omitted.slice(0, 20).join('; ')}. Na introdução, diga ao candidato para lê-las na lei seca.` : ''].filter(Boolean);
   const input = { ...ctx.input, notes };
   let usage: GeminiUsage | null = null, text: GuideText | null = null, split = false;

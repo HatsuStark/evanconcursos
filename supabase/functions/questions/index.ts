@@ -85,7 +85,7 @@ Deno.serve(async (req) => {
     // Reforço sem sessão própria ("questões dos pontos fracos", revisão final da matéria): o mesmo sorteio, só entre os temas
     // já estudados da matéria da tarefa. Assim valem o mapa de assuntos, a triagem e as inéditas da IA do tema; antes a busca
     // ficava em 3 assuntos e, esgotados, a tarefa ficava sem questão. Sem tema concluído na matéria, segue a busca antiga.
-    // Lista vazia fica registrada (status ok, `error` = "vazio:motivo tipo tarefa"): scripts/question-health.mjs acha quem ficou sem questão.
+    // Lista vazia fica registrada (status ok, `error` = "vazio:motivo tipo tarefa"): scripts/health.mjs acha quem ficou sem questão.
     const missNote = (reason: string) => `vazio:${reason} ${task?.kind ?? 'livre'} ${task?.id ?? ''}`.trim();
     const reinforce = body.action === 'next' && !!task && !task.session_id && !!task.subject_id && (task.kind === 'consolidation' || task.kind === 'final_review');
     const mixed = body.action === 'next' && ((task?.kind === 'weekly_review' && body.mode === 'mixed') || reinforce);
