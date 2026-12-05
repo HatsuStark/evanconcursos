@@ -85,23 +85,35 @@ Deno.serve(async (req) => {
     // Reforço sem sessão própria ("questões dos pontos fracos", revisão final da matéria): o mesmo sorteio, só entre os temas
     // já estudados da matéria da tarefa. Assim valem o mapa de assuntos, a triagem e as inéditas da IA do tema; antes a busca
     // ficava em 3 assuntos e, esgotados, a tarefa ficava sem questão. Sem tema concluído na matéria, segue a busca antiga.
+    // Lista vazia fica registrada (status ok, `error` = "vazio:motivo tipo tarefa"): scripts/question-health.mjs acha quem ficou sem questão.
+    const missNote = (reason: string) => `vazio:${reason} ${task?.kind ?? 'livre'} ${task?.id ?? ''}`.trim();
     const reinforce = body.action === 'next' && !!task && !task.session_id && !!task.subject_id && (task.kind === 'consolidation' || task.kind === 'final_review');
     const mixed = body.action === 'next' && ((task?.kind === 'weekly_review' && body.mode === 'mixed') || reinforce);
     let practiceFrom: string | null = null;
     // O aprofundamento conta para o tema de origem.
     const themes = new Map<string, { subjectId: string; doneAt: string; attempts: number; correct: number }>(), baseOf = new Map<string, string>();
     if (mixed && task) {
-      const { data: doneRows } = await auth.client.from('tasks').select('done_at, session:study_sessions(id, source_session_id, subject_id)')
-        .eq('plan_id', task.plan_id).eq('kind', 'theory').not('done_at', 'is', null).not('session_id', 'is', null).limit(3000);
-      for (const r of (doneRows ?? []) as unknown as { done_at: string; session: { id: string; source_session_id: string | null; subject_id: string } | null }[]) {
-        if (!r.session || (reinforce && r.session.subject_id !== task.subject_id)) continue;
-        const base = r.session.source_session_id ?? r.session.id;
-        baseOf.set(r.session.id, base);
+      // Reforço: lê também os temas ainda não concluídos da matéria (a tarefa ativa do plano), para o caso de não haver
+      // nenhum concluído: aí valem os agendados até hoje e, sem eles, todos os da matéria. Sem isso, a revisão final de uma
+      // matéria ainda não estudada caía na busca por assuntos fracos, sem a IA, e podia ficar sem questão.
+      const base0 = () => auth.client.from('tasks').select('done_at, date, session:study_sessions(id, source_session_id, subject_id)')
+        .eq('plan_id', task.plan_id).eq('kind', 'theory').not('session_id', 'is', null);
+      const { data: doneRows } = reinforce
+        ? await base0().eq('subject_id', task.subject_id).is('superseded_in_version', null).limit(3000)
+        : await base0().not('done_at', 'is', null).limit(3000);
+      type Row = { done_at: string | null; date: string; session: { id: string; source_session_id: string | null; subject_id: string } | null };
+      const all = ((doneRows ?? []) as unknown as Row[]).filter((r) => r.session && (!reinforce || r.session.subject_id === task.subject_id));
+      const today = new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 10); // dia em Brasília
+      const done = all.filter((r) => r.done_at), due = all.filter((r) => String(r.date).slice(0, 10) <= today);
+      for (const r of done.length ? done : due.length ? due : all) {
+        const base = r.session!.source_session_id ?? r.session!.id;
+        baseOf.set(r.session!.id, base);
+        const at = r.done_at ?? `${String(r.date).slice(0, 10)}T12:00:00Z`;
         const t = themes.get(base);
-        if (!t) themes.set(base, { subjectId: r.session.subject_id, doneAt: r.done_at, attempts: 0, correct: 0 });
-        else if (r.done_at > t.doneAt) t.doneAt = r.done_at;
+        if (!t) themes.set(base, { subjectId: r.session!.subject_id, doneAt: at, attempts: 0, correct: 0 });
+        else if (at > t.doneAt) t.doneAt = at;
       }
-      if (!themes.size && !reinforce) return json(200, { questions: [], reason: 'sem-temas' });
+      if (!themes.size && !reinforce) { await log('qbank_fetch', 'ok', missNote('sem-temas')); return json(200, { questions: [], reason: 'sem-temas' }); }
     }
     if (mixed && task && themes.size) {
       const { data: tries } = await admin.from('question_attempts').select('session_id, correct').eq('owner_id', auth.user.id).eq('plan_id', task.plan_id)
@@ -263,7 +275,7 @@ Deno.serve(async (req) => {
     }
     // Nas questões da semana, `from` diz qual tema não rendeu (o app sorteia outro).
     const fromTheme = practiceFrom ? { from: practiceFrom } : {};
-    if (!subject) return json(200, { questions: [], reason: 'sem-materia', ...fromTheme });
+    if (!subject) { await log('qbank_fetch', 'ok', missNote('sem-materia')); return json(200, { questions: [], reason: 'sem-materia', ...fromTheme }); }
     mark('tarefa');
     const topics = ((subject.notice_topics ?? []) as { text: string; position: number }[]).sort((a, b) => a.position - b.position).map((t) => t.text);
 
@@ -345,7 +357,7 @@ Deno.serve(async (req) => {
     mark('estreitamento');
     const allFilters = searchFilters(filter, banca, { ...narrow, format, anyFormat, difficulties: diffs });
     // Sessão sem assunto no banco de questões vai direto para as questões inéditas da IA.
-    if (!allFilters.length && !sid) { await log('qbank_fetch', 'ok'); return json(200, { questions: [], reason: 'sem-assunto', ...fromTheme }); }
+    if (!allFilters.length && !sid) { await log('qbank_fetch', 'ok', missNote('sem-assunto')); return json(200, { questions: [], reason: 'sem-assunto', ...fromTheme }); }
 
     // Peso de cada assunto: medido uma vez por sessão. Se a medição falhar, divide igual e tenta de novo na próxima busca.
     if (!incidence && allFilters.length) {
@@ -627,7 +639,7 @@ Deno.serve(async (req) => {
     const room = generatedRoom({ missing: count - result.length, sessionQids: [...new Set(sessionQids)], apiDry: apiDry && !timedOut, empty: !result.length });
     if (sess && room > 0 && Date.now() - started < GENERATE_BEFORE_MS) { result.push(...await generated(room, result.length > 0)); mark(`ia:${room}`); }
     // O registro de uso fica para depois da resposta: o estudante não espera por ele.
-    EdgeRuntime.waitUntil(log('qbank_fetch', 'ok').catch(() => {}));
+    EdgeRuntime.waitUntil(log('qbank_fetch', 'ok', result.length ? undefined : missNote(timedOut ? 'demorou' : 'esgotado-dificeis')).catch(() => {}));
     if (background) EdgeRuntime.waitUntil(background);
     // As questões do começo da tarefa (aquecimento, erros do tema) vêm todas, mesmo pedindo 1: saem do banco, na hora, e não
     // voltariam depois, porque o pedido seguinte já não é o começo da tarefa. As que sobraram do cache (já triadas, sem

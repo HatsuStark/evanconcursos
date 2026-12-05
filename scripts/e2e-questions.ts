@@ -64,8 +64,18 @@ try {
   const n2 = await call({ action: 'next', taskId: task.id, count: 3 });
   const ids1 = new Set((n1.data.questions ?? []).map((q: { qid: string }) => q.qid));
   ok(n2.status === 200 && (n2.data.questions ?? []).every((q: { qid: string }) => !ids1.has(q.qid) || q.qid !== first?.qid), `next de novo: ${n2.data.questions?.length ?? 0} questões, sem repetir a respondida`);
+  // Reforço sem sessão (caso real de 2026-12-04: os 3 assuntos fracos esgotaram e a tarefa ficou sem questão). Agora sorteia
+  // um tema da matéria: sem tema concluído, o agendado até hoje (Peculato); cada questão volta marcada com ele.
   const w = await call({ action: 'next', taskId: weak.id, count: 2 });
-  ok(w.status === 200, `reforço (sem sessão): ${w.data.questions?.length ?? 0} questões · ${(w.data.filter?.assuntos ?? []).join(' | ')} (${w.data.filter?.how ?? w.data.reason})`);
+  ok(w.status === 200 && w.data.from === session.id && (w.data.questions?.length ?? 0) > 0 && w.data.questions.every((q: { fromSession?: string }) => q.fromSession === session.id),
+    `reforço (sem sessão): ${w.data.questions?.length ?? 0} questões do tema ${w.data.from === session.id ? 'Peculato' : w.data.from ?? '—'} · ${(w.data.filter?.assuntos ?? []).join(' | ')} (${w.data.filter?.how ?? w.data.reason})`);
+  // Banco esgotado no escopo antigo (assuntos fracos da matéria) não pode zerar o reforço.
+  await db.query(`insert into public.qbank_cursors (owner_id, scope, filter_key, after_id, exhausted) select $1, $2, 'n:' || k, '0', true from unnest($3::text[]) k on conflict do nothing`,
+    [u.id, `subject:${subject.id}`, ['*:Peculato:d3', '*:Peculato:d4', '*:Peculato:d5']]);
+  const w2 = await call({ action: 'next', taskId: weak.id, count: 1, exclude: (w.data.questions ?? []).map((q: { qid: string }) => q.qid) });
+  ok(w2.status === 200 && (w2.data.questions?.length ?? 0) > 0, `reforço com o escopo antigo esgotado: ${w2.data.questions?.length ?? 0} questões (${w2.data.reason ?? 'ok'})`);
+  const { rows: miss } = await db.query(`select error from public.ai_usage where owner_id = $1 and error like 'vazio:%'`, [u.id]);
+  ok(!miss.length, `nenhuma lista vazia registrada ${miss.map((r) => r.error).join(' · ')}`);
   const { rows: usage } = await db.query(`select operation, model, credits, cost_usd, status from public.ai_usage where owner_id = $1 order by created_at`, [u.id]);
   ok(usage.length >= 3, `consumo registrado: ${usage.map((r) => `${r.operation}/${r.status} ${r.credits} créditos${r.cost_usd ? ` US$ ${Number(r.cost_usd).toFixed(4)}` : ''}`).join(' · ')}`);
   const other = await (await fetch(`${SUPABASE_URL}/rest/v1/qbank_questions?select=gabarito&limit=1`, { headers: { apikey: ANON, Authorization: `Bearer ${auth.access_token}` } })).json() as unknown;
