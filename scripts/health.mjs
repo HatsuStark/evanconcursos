@@ -5,6 +5,7 @@
 // 3) Erros de IA e de APIs externas (ai_usage), por operação e mensagem.
 // 4) Trabalhos presos: ai_jobs "running" e revisões em áudio sem ficar prontas.
 // 5) Consistência do cronograma: sessão inexistente, matéria trocada, tarefa repetida, plano ativo sem tarefa.
+// 6) Apostilas sem a conferência da IA, ou com erro apontado que não deu para corrigir sozinho.
 import { readFileSync } from 'node:fs';
 import pg from 'pg';
 
@@ -91,6 +92,16 @@ try {
         and not exists (select 1 from public.tasks t where t.plan_id = p.id and t.superseded_in_version is null and t.date between current_date and current_date + 6)`);
   console.log('\n5) Consistência do cronograma (tarefas de hoje em diante)');
   for (const r of checks) if (Number(r.n)) fail(`${r.chk}: ${r.n}`); else console.log(`   ok    ${r.chk}`);
+
+  // 6) Apostilas novas passam pela conferência da IA (guide-check.ts) logo depois de escritas: sem ela, a conferência
+  // não coube no prazo ou falhou (ver guide_check na seção 3). Parágrafo com erro sem correção aplicável fica para revisar.
+  const { rows: [chk] } = await db.query(`
+    select count(*) filter (where content->'conferencia' is null) as sem,
+      count(*) filter (where jsonb_array_length(coalesce(content->'conferencia'->'nao_corrigidos', '[]')) > 0) as pendentes, count(*) as total
+    from public.study_guides where created_at > now() - make_interval(days => $1) and coalesce(content->>'parcial', 'false') <> 'true'`, [days]);
+  console.log(`\n6) Conferência das apostilas (${days} dias): ${chk.total} apostila(s), ${chk.sem} sem conferência, ${chk.pendentes} com parágrafo a revisar`);
+  if (Number(chk.sem)) warn(`${chk.sem} sem conferência: rode node --experimental-strip-types scripts/check-guides.ts --apply`);
+  if (Number(chk.pendentes)) warn(`${chk.pendentes} com erro apontado sem correção aplicável (content.conferencia.nao_corrigidos)`);
 
   console.log(failures ? `\n${failures} FALHA(S).` : '\nNenhuma falha.');
   if (failures) process.exitCode = 1;

@@ -10,6 +10,7 @@
 import { GeminiError, generateJson, type GeminiUsage } from '../../../shared/ai/gemini.ts';
 import type { z } from 'zod';
 import { applyBoardEvidence, BOARD_SAMPLE_MAX, CASES_TAG, boardSample, Guide, guideCacheKey, GuideExtras, guideExtrasJsonSchema, GuideOutline, guideOutlineJsonSchema, GuideSections, guideSectionsJsonSchema, guideStage, mergeReviewHalves, reviewHalfJsonSchema, ReviewHalves, reviewStage, sectionGroups, textFromOutline, guidePracticeJsonSchema, GuidePractice, GuideText, guideTextJsonSchema, guideVersion, guidePrompt, mergeGuide, partialGuide, lawKeys, topicKeys, trimReview, unlistedLaws, verifyGuide, guideCitationText, type BoardQuestion, type GuideDepth } from '../../../shared/ai/guide.ts';
+import { applyCheck, CHECK_PROMPT_VERSION, checkItems, checkPrompt, GuideCheck, guideCheckJsonSchema } from '../../../shared/ai/guide-check.ts';
 import { normalizeText } from '../../../shared/ai/notice.ts';
 import { cleanTrueFalse, TF_PROMPT_VERSION, TrueFalse, trueFalseJsonSchema, trueFalsePrompt, type TfSheet, type TrueFalseItem } from '../../../shared/ai/true-false.ts';
 import { mergeRelated, outsideRefs, RELATED_PROMPT_VERSION, RelatedVerdicts, relatedJsonSchema, relatedPrompt, type RelatedArticle } from '../../../shared/ai/related.ts';
@@ -41,6 +42,8 @@ const PREPARE_DAYS = 1, PREPARE_MAX = 1, PREPARE_ACTIVE_DAYS = 3;
 const BUDGET_MS = 135 * 1000;
 // Artigos relacionados depois da apostila só com esta folga; sem ela, ficam para quando o estudante abrir a apostila.
 const RELATED_MIN_MS = 50 * 1000;
+// Conferência da apostila pronta (guide-check.ts) só com esta folga; o estudante já vê a apostila enquanto ela roda.
+const CHECK_MIN_MS = 30 * 1000, CHECK_MAX_MS = 60 * 1000;
 const PREPARE_RETRY_MS = 24 * 3600 * 1000; // apostila que falhou não gasta de novo sem o estudante pedir
 
 type Auth = Exclude<Awaited<ReturnType<typeof requireUser>>, Response>;
@@ -124,7 +127,7 @@ async function generate(admin: Admin, ownerId: string, jobId: string, ctx: Guide
   const hot = await ensureHot(admin, ownerId, ctx.hot, HOT_WAIT_MS);
   const notes = [hotGuideNote(hot), ctx.omitted.length ? `A sessão tem mais artigos do que os trechos acima; ficaram de fora estas seções: ${ctx.omitted.slice(0, 20).join('; ')}. Na introdução, diga ao candidato para lê-las na lei seca.` : ''].filter(Boolean);
   const input = { ...ctx.input, notes };
-  let usage: GeminiUsage | null = null, text: GuideText | null = null, split = false;
+  let usage: GeminiUsage | null = null, text: GuideText | null = null, split = false, saved: Guide | null = null;
   const add = (u: GeminiUsage) => { usage = usage ? { inputTokens: usage.inputTokens + u.inputTokens, outputTokens: usage.outputTokens + u.outputTokens, thinkingTokens: usage.thinkingTokens + u.thinkingTokens } : u; };
   const save = async (content: Guide | (Guide & { parcial: true }), board: number) => {
     const v = verifyGuide(applyBoardEvidence(content, input.banca, board), articles, input.subject, ctx.extra, input.juris);
@@ -134,6 +137,7 @@ async function generate(admin: Admin, ownerId: string, jobId: string, ctx: Guide
       model, prompt_version: guideVersion(input.depth), created_at: new Date().toISOString(),
     }, { onConflict: 'cache_key' });
     if (error) throw new Error(error.message);
+    return v.guide;
   };
   // Formato predominante da banca na matéria: as questões de fixação seguem ele.
   const format = async () => String((await admin.from('qbank_subject_maps').select('banca_tipo').eq('subject_id', ctx.subjectId).maybeSingle()).data?.banca_tipo ?? '');
@@ -149,7 +153,7 @@ async function generate(admin: Admin, ownerId: string, jobId: string, ctx: Guide
     split = true;
     const state = textFromOutline(outline), pending = new Set(outline.secoes.map((_, i) => i));
     let queue = Promise.resolve();
-    const show = () => { queue = queue.then(() => save(partialGuide(state, [...pending]), 0)).catch((e) => console.error('parcial:', e)); };
+    const show = () => { queue = queue.then(async () => { await save(partialGuide(state, [...pending]), 0); }).catch((e) => console.error('parcial:', e)); };
     show();
     const sections = sectionGroups(outline.secoes.length).map((indices) =>
       ask(GuideSections, guideSectionsJsonSchema(), guideStage({ kind: 'secoes', outline, indices })).then((r) => {
@@ -175,12 +179,12 @@ async function generate(admin: Admin, ownerId: string, jobId: string, ctx: Guide
         parts: [{ text: guidePrompt({ ...base, stage: reviewStage(i) }) }] }).then((r) => {
         add(r.usage);
         halves[i] = r.data;
-        if (!halves[1 - i]) shown = shown.then(() => save({ ...trimReview(mergeReviewHalves(halves[0] ?? {}, halves[1] ?? {})), parcial: true }, 0)).catch(() => {});
+        if (!halves[1 - i]) shown = shown.then(async () => { await save({ ...trimReview(mergeReviewHalves(halves[0] ?? {}, halves[1] ?? {})), parcial: true }, 0); }).catch(() => {});
       });
       const results = await Promise.allSettled([half(0), half(1)]);
       await shown;
       if (results.every((r) => r.status === 'rejected')) throw (results[0] as PromiseRejectedResult).reason;
-      await save(trimReview(mergeReviewHalves(halves[0] ?? {}, halves[1] ?? {})), 0);
+      saved = await save(trimReview(mergeReviewHalves(halves[0] ?? {}, halves[1] ?? {})), 0);
     } else {
       // Prática em paralelo, com raciocínio baixo (o tempo é de escrita): começa quando as questões da banca chegam.
       const practice = boardEvidence(admin, ownerId, ctx).then(async (boardQuestions) => {
@@ -192,12 +196,13 @@ async function generate(admin: Admin, ownerId: string, jobId: string, ctx: Guide
       practice.catch(() => {}); // a falha é tratada no await abaixo
       text = await writeText();
       const p = await practice;
-      await save(mergeGuide(text, p.data), p.board);
+      saved = await save(mergeGuide(text, p.data), p.board);
     }
     await admin.from('ai_jobs').update({ status: 'succeeded', finished_at: new Date().toISOString() }).eq('id', jobId);
     // "+partes": escrita em partes (a chave do cache continua a da versão do prompt, para não refazer as apostilas já feitas).
     await logUsage(admin, { ownerId, jobId, operation: 'study_guide', model, promptVersion: `${guideVersion(input.depth)}${split || input.depth === 'revisao' ? '+partes' : ''}${input.depth === 'revisao' ? '' : CASES_TAG}`, usage, latencyMs: Date.now() - started, status: 'ok' });
-    // Já com a apostila na tela: os artigos relacionados chegam em seguida.
+    // Já com a apostila na tela: a conferência corrige o que estiver errado, e os artigos relacionados chegam em seguida.
+    if (saved && deadline - Date.now() > CHECK_MIN_MS) await checkGuide(admin, ownerId, ctx, key, saved, deadline).catch((e) => console.error('conferência:', e));
     if (wantsRelated(input.depth) && deadline - Date.now() > RELATED_MIN_MS) await ensureRelated(admin, ownerId, ctx, key).catch((e) => console.error('related:', e));
   } catch (err) {
     if (err instanceof GeminiError && err.usage) add(err.usage);
@@ -212,6 +217,30 @@ async function generate(admin: Admin, ownerId: string, jobId: string, ctx: Guide
     const message = err instanceof Error ? err.message : String(err);
     await admin.from('ai_jobs').update({ status: 'failed', finished_at: new Date().toISOString(), error: message.slice(0, 1000) }).eq('id', jobId);
     await logUsage(admin, { ownerId, jobId, operation: 'study_guide', model, promptVersion: guideVersion(input.depth), usage, latencyMs: Date.now() - started, status: 'error', error: message }).catch(() => {});
+  }
+}
+
+// Conferência pela IA, com o texto oficial da lei que a apostila usou: troca trechos errados, tira casos e questões com
+// resposta errada ou ambígua. Grava o resultado em content.conferencia (versão, data, quanto mudou).
+async function checkGuide(admin: Admin, ownerId: string, ctx: GuideContext, cacheKey: string, guide: Guide, deadline: number) {
+  const { model, apiKey } = aiFor('guide'), started = Date.now();
+  let usage: GeminiUsage | null = null;
+  try {
+    const items = checkItems(guide);
+    if (!items.length) return;
+    const r = await generateJson({ apiKey, model, schema: GuideCheck, jsonSchema: guideCheckJsonSchema(), temperature: 0, thinkingLevel: 'medium', timeoutMs: Math.min(CHECK_MAX_MS, deadline - Date.now() - 3_000),
+      parts: [{ text: checkPrompt({ subject: ctx.input.subject, title: ctx.input.title ?? '', law: ctx.input.law }, items) }] });
+    usage = r.usage;
+    const { guide: fixed, fixed: nFixed, removed, kept } = applyCheck(guide, r.data.problemas);
+    const conferencia = { versao: CHECK_PROMPT_VERSION, em: new Date().toISOString(), corrigidos: nFixed, removidos: removed, nao_corrigidos: kept };
+    const { error } = await admin.from('study_guides').update({ content: { ...fixed, conferencia } }).eq('cache_key', cacheKey);
+    if (error) throw new Error(error.message);
+    if (kept.length) console.warn('conferência sem correção aplicável:', kept);
+    await logUsage(admin, { ownerId, operation: 'guide_check', model, promptVersion: CHECK_PROMPT_VERSION, usage, latencyMs: Date.now() - started, status: 'ok' });
+  } catch (err) {
+    if (err instanceof GeminiError && err.usage) usage = err.usage;
+    const message = err instanceof Error ? err.message : String(err);
+    await logUsage(admin, { ownerId, operation: 'guide_check', model, promptVersion: CHECK_PROMPT_VERSION, usage, latencyMs: Date.now() - started, status: 'error', error: message }).catch(() => {});
   }
 }
 

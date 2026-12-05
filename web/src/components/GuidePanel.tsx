@@ -27,6 +27,7 @@ interface GuideContent {
   perfil_banca?: { banca: string; questoes: number } | null;
   parcial?: boolean; // ainda sendo escrita: chega em partes (roteiro, seções, quadros e lei, prática)
   pendentes?: number[]; // seções do roteiro ainda sendo escritas
+  conferencia?: { versao: string; em: string; corrigidos: number; removidos: number }; // conferência pela IA, logo depois de escrita
 }
 // related: lista quando pronto; outro valor (null, em andamento, falhou) = ainda sem os artigos relacionados.
 export interface GuideRow { id?: string; content: GuideContent; sources: string[]; unlisted_sources: string[]; unverified: string[]; model: string; created_at: string; depth: string; related?: RelatedArticle[] | unknown }
@@ -35,7 +36,10 @@ const relatedOf = (g: GuideRow | null) => (Array.isArray(g?.related) ? (g!.relat
 
 const POLL_MS = 2500, GIVE_UP_MS = 3 * 60 * 1000; // igual ao da função: depois disso a geração foi interrompida
 // Artigos relacionados: uma chamada curta à IA depois da apostila pronta.
-const RELATED_POLL_MS = 4000, RELATED_GIVE_UP_MS = 60 * 1000;
+const RELATED_POLL_MS = 4000, RELATED_GIVE_UP_MS = 90 * 1000;
+// Apostila recém-escrita ainda passa pela conferência (correções chegam em até ~1 min); mais velha que isso, não espera.
+const CHECK_WAIT_MS = 3 * 60 * 1000;
+const awaitingCheck = (g: GuideRow) => !g.content.conferencia && Date.now() - new Date(g.created_at).getTime() < CHECK_WAIT_MS;
 
 // Sem "gerar de novo" (economia de créditos): a apostila existente é sempre reaproveitada.
 // A geração roda em segundo plano no servidor; aqui só espera. null se a espera foi cancelada.
@@ -112,7 +116,7 @@ export function GuidePanel({ taskId, hasSession, initialDepth = 'completa', onGo
   const [error, setError] = useState('');
   const [open, setOpen] = useState<number | null>(null);
   const [shown, setShown] = useState<Record<number, string>>({}); // questão de fixação → alternativa escolhida
-  const [picked, setPicked] = useState<Record<string, number>>({}); // caso ("seção-caso") → opção escolhida
+  const [picked, setPicked] = useState<Record<string, number>>({}); // caso ("seção-enunciado": a conferência pode tirar casos) → opção escolhida
 
   // Trocar de profundidade ou sair da aba cancela a espera; a apostila continua sendo gerada no servidor.
   const loadId = useRef(0);
@@ -124,22 +128,25 @@ export function GuidePanel({ taskId, hasSession, initialDepth = 'completa', onGo
       if (cancelled() || !r) return;
       setGuide(r.guide);
       setLoading(false);
-      if (r.relatedPending) void waitRelated(cancelled);
+      if (r.relatedPending || awaitingCheck(r.guide)) void waitRelated(cancelled, r.relatedPending);
     } catch (e) {
       if (!cancelled()) setError((e as Error).message);
     } finally {
       if (!cancelled()) setLoading(false);
     }
   }
-  // A apostila já está na tela; os artigos relacionados entram quando ficam prontos. Falha aqui não incomoda o estudante.
-  async function waitRelated(cancelled: () => boolean) {
+  // A apostila já está na tela; a conferência e os artigos relacionados entram quando ficam prontos. Falha aqui não
+  // incomoda o estudante.
+  async function waitRelated(cancelled: () => boolean, related: boolean) {
     const giveUp = Date.now() + RELATED_GIVE_UP_MS;
     while (!cancelled() && Date.now() < giveUp) {
       await new Promise((r) => setTimeout(r, RELATED_POLL_MS));
       if (cancelled()) return;
       const r = await fetchGuide(taskId, depth, cancelled, () => {}, true).catch(() => null);
       if (!r || cancelled()) return;
-      if (Array.isArray(r.guide.related) || !r.relatedPending) { setGuide(r.guide); return; }
+      const relatedDone = !related || Array.isArray(r.guide.related) || !r.relatedPending;
+      if (r.guide.content.conferencia) setGuide(r.guide);
+      if (relatedDone && !awaitingCheck(r.guide)) { setGuide(r.guide); return; }
     }
   }
   useEffect(() => {
@@ -233,7 +240,7 @@ export function GuidePanel({ taskId, hasSession, initialDepth = 'completa', onGo
               {paragraphs(s.texto).map((p, j) => (
                 <Fragment key={j}>
                   <p>{cite(p)}</p>
-                  {(s.casos ?? []).map((c, k) => (c.apos === j + 1 && !contradictsAnswer(c) ? <CaseCard key={k} c={c} cite={cite} chosen={picked[`${i}-${k}`]} onChoose={(o) => setPicked((x) => ({ ...x, [`${i}-${k}`]: o }))} /> : null))}
+                  {(s.casos ?? []).map((c, k) => (c.apos === j + 1 && !contradictsAnswer(c) ? <CaseCard key={k} c={c} cite={cite} chosen={picked[`${i}-${c.enunciado}`]} onChoose={(o) => setPicked((x) => ({ ...x, [`${i}-${c.enunciado}`]: o }))} /> : null))}
                 </Fragment>
               ))}
               {!!s.exemplos.length && <div className="guide-examples">{s.exemplos.map((e, j) => <p key={j}><b>Exemplo:</b> {cite(e)}</p>)}</div>}
