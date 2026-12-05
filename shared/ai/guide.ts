@@ -40,8 +40,11 @@ export const Guide = z.object({
       tipo: z.enum(['na_pratica', 'parece_mas_nao', 'questao']),
       enunciado: z.string().describe('na_pratica e parece_mas_nao: situação concreta com personagem e uma pergunta direta ("Ana pode…?"); questao: enunciado no formato da banca.'),
       opcoes: z.array(z.string()).describe('2 a 5 opções curtas, sem letra no início (ex.: ["Pode", "Não pode"]; certo ou errado: ["Certo", "Errado"]).'),
-      correta: z.number().int().describe('Posição da opção correta, começando em 0.'),
-      explicacao: z.string().describe('Por que, em 1 ou 2 frases, terminando pela regra aplicada.'),
+      // Explicação antes da resposta: o modelo raciocina e só então escolhe (com o índice primeiro, a explicação dizia
+      // "trinta dias" e a opção marcada era "60 dias").
+      explicacao: z.string().describe('Por que, em 1 ou 2 frases, terminando pela regra aplicada. Escrita antes de escolher a resposta.'),
+      resposta: z.string().describe('A opção correta copiada exatamente, a que a explicação acabou de justificar.'),
+      correta: z.number().int().describe('Posição da opção correta (a mesma de "resposta"), começando em 0.'),
     })).describe('Casos para o aluno resolver no meio do texto, escolhendo uma opção.'),
     como_banca_cobra: z.string().describe('Como a banca cobra o assunto desta seção, pelo que se vê nas questões fornecidas, em até 2 frases. Vazio se nenhuma questão fornecida tratar dele.'),
   })),
@@ -255,6 +258,8 @@ const CASE_RULES = (ce: boolean, banca: string) => `- casos: o aluno resolve no 
   - na_pratica: situação concreta com personagem, órgão e fatos ("Ana, servidora estável, foi demitida por portaria, sem processo. A demissão vale?"), opções curtas ("Vale" / "Não vale", ou 3 a 4 saídas possíveis). Aplica a regra; não basta reconhecer a definição.
   - parece_mas_nao: situação em que a regra geral parece valer, mas cai na exceção ou no detalhe que a banca usa como pegadinha. Pelo menos um em cada seção de prioridade alta ou média que tenha exceção.
   - questao: no formato da ${banca || 'banca'}: ${ce ? 'afirmação de certo ou errado (opções ["Certo", "Errado"])' : 'múltipla escolha com 4 ou 5 alternativas'}, inédita. Pelo menos uma em cada seção de prioridade alta ou média.
+  - O enunciado traz todos os fatos de que a resposta depende. Se a regra tem condição ("bens imóveis que assegurem o pagamento", "desde que…", "salvo se…"), o enunciado diz se ela está cumprida ("tem um imóvel de valor suficiente para cobrir custas e honorários"); nunca deixe a resposta depender de um fato que o aluno precisa supor.
+  - Escreva a explicação primeiro e só então a resposta: a resposta é a opção que a explicação justifica, com os mesmos números, prazos e sujeitos. Confira número por número antes de fechar o caso.
   - Uma única opção correta, sem ambiguidade; as erradas são confusões reais de quem estuda o tema. Opções curtas e de tamanho parecido: a correta nunca é a mais longa nem a única com justificativa (a justificativa vai na explicação). Varie a posição da correta. A explicação diz por que e termina pela regra. Casos diferentes entre si e diferentes dos exemplos do texto.`;
 // Tom de professor explicando em aula, para quem nunca estudou o assunto. O termo técnico fica (a prova usa), mas
 // sempre traduzido. Na revisão curta, os itens continuam de uma linha.
@@ -348,7 +353,7 @@ export function verifyGuide(g: Guide, provided: ProvidedArticle[], subject = '',
   const legislacao = g.legislacao.filter((l) => refs.has(l.ref.trim().toLowerCase()));
   // Casos incompletos saem; os demais ficam presos aos parágrafos que a seção tem (contados como a tela os mostra:
   // cada linha é um parágrafo).
-  const secoes = g.secoes.map((s) => ({ ...s, casos: cleanCases(s.casos, s.texto.split(/\n\s*\n|\n/).filter((x) => x.trim()).length, missingMark) }));
+  const secoes = g.secoes.map((s) => ({ ...s, casos: cleanCases(s.casos, s.texto.split(/\n\s*\n|\n/).filter((x) => x.trim()).length, missingMark) as Guide['secoes'][number]['casos'] }));
   const text = guideCitationText({ ...g, secoes });
   return { guide: { ...g, secoes, legislacao }, unverified: [...unverifiedLawRefs(text, provided, subject, extra), ...unverifiedPrecedents(text, juris)], droppedRefs: g.legislacao.length - legislacao.length };
 }

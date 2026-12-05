@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { caseText, cleanCases } from './guide-cases.ts';
+import { caseText, casesText, cleanCases, contradictsAnswer, numbersIn } from './guide-cases.ts';
 import { guidePrompt, verifyGuide, type Guide } from './guide.ts';
 
 const ok = { apos: 2, tipo: 'na_pratica', enunciado: 'Ana foi demitida sem processo. Vale?', opcoes: ['Vale', 'Não vale'], correta: 1, explicacao: 'Sem processo, a demissão é nula.' };
@@ -44,5 +44,26 @@ describe('casos da apostila', () => {
     expect(texto).toContain('certo ou errado (opções ["Certo", "Errado"])');
     expect(guidePrompt({ ...base, depth: 'completa', part: 'pratica' })).not.toContain('parece_mas_nao');
     expect(guidePrompt({ ...base, depth: 'revisao' })).not.toContain('parece_mas_nao');
+  });
+  it('lê números em algarismos e por extenso', () => {
+    expect([...numbersIn('O art. 1.997, § 2º, dá trinta dias; cento e vinte e cinco; quarenta e cinco; um prazo')].sort((a, b) => a - b)).toEqual([2, 30, 45, 125, 1997]);
+  });
+  it('caso com explicação que dá o número de outra opção sai (resposta trocada)', () => {
+    const prazo = { ...ok, enunciado: 'Qual o prazo do credor?', opcoes: ['30 dias', '60 dias', '90 dias', 'Não há prazo'], correta: 1,
+      explicacao: 'O art. 1.997, § 2º, dá ao credor o prazo de trinta dias para iniciar a ação de cobrança.' };
+    expect(contradictsAnswer(prazo)).toBe(true);
+    expect(contradictsAnswer({ ...prazo, correta: 0 })).toBe(false);
+    expect(contradictsAnswer(ok)).toBe(false);
+    expect(cleanCases([prazo], 2)).toEqual([]);
+    expect(casesText([prazo as never])).toEqual([]);
+  });
+  it('a resposta por extenso decide a posição; resposta fora das opções derruba o caso', () => {
+    expect(cleanCases([{ ...ok, correta: 0, resposta: 'Não vale.' }], 2)[0]!.correta).toBe(1);
+    expect(cleanCases([{ ...ok, resposta: 'Talvez' }], 2)).toEqual([]);
+  });
+  it('o prompt pede todos os fatos da condição e a explicação antes da resposta', () => {
+    const texto = guidePrompt({ banca: 'FGV', cargo: 'Analista', subject: 'Direito', title: 'Tema', topics: [], law: [], depth: 'completa', part: 'texto' });
+    expect(texto).toContain('nunca deixe a resposta depender de um fato');
+    expect(texto).toContain('Escreva a explicação primeiro');
   });
 });

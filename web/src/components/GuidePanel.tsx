@@ -2,7 +2,7 @@ import { BookOpen, GalleryHorizontal, Info, CheckCircle2, Headphones, Landmark, 
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { dropHotDisclaimer } from '../../../shared/ai/hot.ts';
 import { missingMark, splitMarks } from '../../../shared/ai/marks.ts';
-import { CASE_LABEL, type GuideCase } from '../../../shared/ai/guide-cases.ts';
+import { CASE_LABEL, contradictsAnswer, type GuideCase } from '../../../shared/ai/guide-cases.ts';
 import { MindMap } from './MindMap.tsx';
 import { ReviewCards } from './ReviewCards.tsx';
 import { allReviewCards } from '../../../shared/domain/review-cards.ts';
@@ -229,11 +229,11 @@ export function GuidePanel({ taskId, hasSession, initialDepth = 'completa', onGo
             <section key={i} {...reading(`s${i}`)}>
               <h3>{s.titulo}{s.prioridade === 'alta' && <span className="badge orange" style={{ marginLeft: 8, verticalAlign: 2 }}>cai muito</span>}</h3>
               {g.pendentes?.includes(i) && !s.texto && <p className="muted small" style={{ display: 'flex', gap: 8, alignItems: 'center' }}><span className="spinner" /> Escrevendo esta seção…</p>}
-              {/* Cada caso logo depois do parágrafo com a regra que ele aplica. */}
+              {/* Cada caso logo depois do parágrafo com a regra que ele aplica; caso antigo com resposta trocada fica de fora. */}
               {paragraphs(s.texto).map((p, j) => (
                 <Fragment key={j}>
                   <p>{cite(p)}</p>
-                  {(s.casos ?? []).map((c, k) => (c.apos === j + 1 ? <CaseCard key={k} c={c} cite={cite} chosen={picked[`${i}-${k}`]} onChoose={(o) => setPicked((x) => ({ ...x, [`${i}-${k}`]: o }))} /> : null))}
+                  {(s.casos ?? []).map((c, k) => (c.apos === j + 1 && !contradictsAnswer(c) ? <CaseCard key={k} c={c} cite={cite} chosen={picked[`${i}-${k}`]} onChoose={(o) => setPicked((x) => ({ ...x, [`${i}-${k}`]: o }))} /> : null))}
                 </Fragment>
               ))}
               {!!s.exemplos.length && <div className="guide-examples">{s.exemplos.map((e, j) => <p key={j}><b>Exemplo:</b> {cite(e)}</p>)}</div>}
