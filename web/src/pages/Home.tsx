@@ -7,7 +7,6 @@ import { RebalanceCard } from '../components/RebalanceCard.tsx';
 import { OpenPlanCard } from '../components/OpenPlanCard.tsx';
 import { CoverageBanner } from '../components/CoverageBanner.tsx';
 import { PlanNoticeBanner } from '../components/PlanNoticeBanner.tsx';
-import { DailyReview } from '../components/DailyReview.tsx';
 import { DayPanel } from '../components/DayPanel.tsx';
 import { ReplanBanner } from '../components/ReplanBanner.tsx';
 import { Shell } from '../components/Shell.tsx';
@@ -18,11 +17,9 @@ import { useAuth } from '../lib/auth.tsx';
 import { useDiscursiveRules, useLastDiscursive } from '../lib/discursive.ts';
 import { useStudyActivity } from '../lib/goals.ts';
 import { useNotices } from '../lib/notices.ts';
-import { useDueCounts } from '../lib/practice.ts';
 import { prepareGuides, today, useActivePlan } from '../lib/plans.ts';
 import { prefetchDay } from '../lib/questions.ts';
 import { useTheoryReviews } from '../lib/theoryReviews.ts';
-import { useTutorConcepts } from '../lib/tutor.ts';
 
 const DISCURSIVE_NUDGE_DAYS = 7;
 const NEXT_TASKS_STEP = 5;
@@ -34,11 +31,9 @@ export function HomePage() {
   const notices = useNotices();
   const active = useActivePlan();
   const planId = active.data?.plan.id;
-  const due = useDueCounts(planId);
   const discursive = useDiscursiveRules(active.data?.notice.id);
   const lastDiscursive = useLastDiscursive(active.data?.notice.id);
   const theoryReviews = useTheoryReviews(planId);
-  const tutorConcepts = useTutorConcepts(planId);
   const activity = useStudyActivity(planId);
   useEffect(() => { if (planId) prepareGuides(planId); }, [planId]);
   // A busca de questões das tarefas do dia começa já na tela Hoje, a próxima primeiro: quando o estudante chega às Questões,
@@ -83,12 +78,9 @@ export function HomePage() {
   const nextTasks = tasks.filter((t) => t.date > t0 && !t.done_at && t.kind !== 'exam');
   const queue = cycleQueue(tasks), pace = cycleProgress(tasks, t0), cycleShown = CYCLE_SHOWN + nextShown;
   const weekly = weeklyState(tasks, t0), daily = dailyReviews(theoryReviews.data ?? [], t0, weekly);
-  // A revisão semanal aberta aparece no cartão de revisão, no topo do dia; não se repete na lista.
-  const dayTasks = todays.filter((t) => t.id !== weekly.open?.id);
-  const review = (
-    <DailyReview mode={daily.mode} themes={daily.themes} deferred={daily.deferred} weekly={weekly.open} nextWeekly={weekly.next?.date ?? null}
-      errors={due.data?.errors ?? 0} cards={due.data?.cards ?? 0} concepts={(tutorConcepts.data ?? []).filter((c) => c.due_on && c.due_on <= t0).length} subjects={subjects} today={t0} />
-  );
+  // A revisão rápida mora na tela Revisões (barra lateral, com o número do dia). A revisão da semana aberta de dias
+  // anteriores continua na lista de hoje, para não sumir.
+  const dayTasks = weekly.open && weekly.open.date < t0 ? [weekly.open, ...todays] : todays;
 
   const rail = (
     <>
@@ -156,7 +148,6 @@ export function HomePage() {
       {isCycle ? (
         <>
           <div className="section-title"><h2>{openEnded ? 'Próximas tarefas' : 'Próximas do ciclo'}</h2><span className="badge cyan">{pace.done} de {pace.total} tarefas</span></div>
-          {review}
           {!openEnded && (
             <p className="muted small" style={{ margin: '0 0 12px' }}>
               {pace.behind ? `${pace.behind} ${pace.behind === 1 ? 'tarefa' : 'tarefas'} atrás do ritmo para terminar antes da prova.` : pace.ahead ? `${pace.ahead} ${pace.ahead === 1 ? 'tarefa' : 'tarefas'} à frente do ritmo.` : 'No ritmo para terminar antes da prova.'}
@@ -169,7 +160,6 @@ export function HomePage() {
       ) : (
         <>
           <div className="section-title"><h2>Estudo do dia</h2><span className="badge cyan">{new Date().toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'short' })}</span></div>
-          {review}
           {dayTasks.length ? <div className="grid" style={{ gap: 12 }}>{dayTasks.map((t) => <TaskCard key={t.id} task={t} subjects={subjects} />)}</div> : (
             <div className="glass card">
               <p style={{ margin: 0 }}>Hoje é dia livre no seu cronograma.</p>

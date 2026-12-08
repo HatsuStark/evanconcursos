@@ -51,7 +51,7 @@ export function DayPanel({ activity, hours, today, todays, next, examDays, revie
       <div className="day-next">
         <p className={studied ? 'muted' : ''} style={{ margin: 0, flex: 1, minWidth: 200 }}>{message}</p>
         {next ? <Link className="btn" to={`/estudo/${next.id}`}><Play size={18} /> {studied ? 'Continuar' : 'Começar'}</Link>
-          : reviewsDue > 0 ? <Link className="btn" to="/revisoes"><Play size={18} /> Revisar {reviewsDue} {reviewsDue === 1 ? 'tema' : 'temas'}</Link> : null}
+          : reviewsDue > 0 ? <Link className="btn" to="/revisoes/sessao"><Play size={18} /> Revisar {reviewsDue} {reviewsDue === 1 ? 'tema' : 'temas'}</Link> : null}
       </div>
       {next && <p className="faint small" style={{ margin: 0 }}>Próxima: {next.title}</p>}
     </div>

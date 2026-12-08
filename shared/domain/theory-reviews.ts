@@ -1,3 +1,5 @@
+import { ymd } from './dates.ts';
+
 // Painel de revisões de teoria: separa os temas pela situação da próxima revisão.
 export interface ReviewRow { due_on: string; status: string; last_reviewed_at: string | null }
 
@@ -29,6 +31,35 @@ export function weeklyState<T extends WeeklyTask>(tasks: T[], today: string) {
 }
 
 export type DailyMode = 'daily' | 'weekly' | 'no-weekly';
+
+// Força da memória de um tema (0 a 100), para a tela de revisões: cada etapa vencida soma, resultado ruim e atraso tiram.
+// Encerrado (lembrou na 3ª revisão) vale 100. Só exibição: a agenda continua no banco (theory_review_answer).
+export interface StrengthRow extends ReviewRow { stage: number; last_result: string | null }
+export function memoryStrength(r: StrengthRow, today: string) {
+  if (r.status === 'done') return 100;
+  let s = r.stage * 25;
+  if (r.last_result === 'parcial') s -= 10;
+  if (r.last_result === 'esqueci') s -= 15;
+  if (r.due_on < today) s -= 10;
+  return Math.max(5, Math.min(100, s));
+}
+export const strengthLabel = (s: number) => (s >= 70 ? 'Forte' : s >= 40 ? 'Média' : 'Fraca');
+
+// Treino livre: temas já estudados, os mais fracos primeiro (empate: o que vence antes). Não mexe na agenda.
+export const TRAINING_THEMES = 5;
+export function trainingQueue<T extends StrengthRow>(rows: T[], today: string, max = TRAINING_THEMES) {
+  return [...rows].sort((a, b) => memoryStrength(a, today) - memoryStrength(b, today) || a.due_on.localeCompare(b.due_on)).slice(0, max);
+}
+
+// Próximos dias (amanhã em diante): quantos temas vencem em cada um.
+export function upcomingDays(rows: ReviewRow[], today: string, days = 7) {
+  const base = new Date(`${today}T12:00:00`);
+  return Array.from({ length: days }, (_, i) => {
+    const d = new Date(base); d.setDate(base.getDate() + i + 1);
+    const day = ymd(d);
+    return { day, count: rows.filter((r) => r.status === 'pending' && r.due_on === day).length };
+  });
+}
 
 export function dailyReviews<T extends ReviewRow & { stage: number }>(rows: T[], today: string, weekly: { open: unknown; next: unknown }) {
   const due = rows.filter((r) => r.status === 'pending' && r.due_on <= today);

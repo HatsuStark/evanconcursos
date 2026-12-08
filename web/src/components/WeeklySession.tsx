@@ -204,7 +204,10 @@ export function WeeklySession({ task, subjects, practiced }: { task: WeeklyTask;
 
 // Cartões da revisão curta do tema (a mesma do modo estudo) e, em seguida, um exercício por regra (pickExtra): certo ou
 // errado com as pegadinhas ou montar o esquema do tema. Sem cartões ou com falha, o registro simples e a apostila.
-function ThemeCards({ review, next }: { review: TheoryReview; next: { label: string; onClick: () => void } }) {
+// Também é o passo de cada tema na sessão da tela Revisões; `practice` (treino livre) não registra a revisão.
+export function ThemeCards({ review, next, practice, onFinish }: {
+  review: TheoryReview; next: { label: string; onClick: () => void }; practice?: boolean; onFinish?: (right: number, total: number) => void;
+}) {
   const [guide, setGuide] = useState<GuideRow | null>(null);
   const [error, setError] = useState('');
   const [tf, setTf] = useState<TrueFalseItem[] | undefined>(undefined);
@@ -234,11 +237,11 @@ function ThemeCards({ review, next }: { review: TheoryReview; next: { label: str
   if (extraOn && extra === 'tf') return tf ? <TrueFalseDrill items={tf} next={next} /> : <div className="glass card"><div className="spinner" /> <span className="muted small">Preparando o certo ou errado…</span></div>;
   if (extraOn && extra === 'scheme') return <SchemeSort title={title} branches={branches} deck={deck} next={next} />;
   const after = extra ? toExtra : next;
-  if (hasCards) return <ReviewCards taskId={review.task_id} title={title} sheet={sheet!} onShowSheet={openSheet} next={after} />;
+  if (hasCards) return <ReviewCards taskId={review.task_id} title={title} sheet={sheet!} onShowSheet={openSheet} next={after} practice={practice} onFinish={onFinish} />;
   return (
     <div className="grid" style={{ gap: 12 }}>
       {error && <p className="error" style={{ margin: 0 }}>{error}</p>}
-      <TheoryReviewCard taskId={review.task_id} sessionId={review.session_id} />
+      {!practice && <TheoryReviewCard taskId={review.task_id} sessionId={review.session_id} />}
       <div className="daily-review-head">
         <button className="btn ghost sm" onClick={openSheet}>Abrir a revisão curta</button>
         <button className="btn" onClick={after.onClick}>{after.label} <ChevronRight size={16} /></button>

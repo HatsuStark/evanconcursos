@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dailyReviews, groupReviews, weeklyState, type ReviewRow } from './theory-reviews.ts';
+import { dailyReviews, groupReviews, memoryStrength, strengthLabel, trainingQueue, upcomingDays, weeklyState, type ReviewRow } from './theory-reviews.ts';
 
 const row = (due_on: string, status = 'pending', last_reviewed_at: string | null = null): ReviewRow => ({ due_on, status, last_reviewed_at });
 
@@ -46,5 +46,33 @@ describe('dailyReviews', () => {
     const rows = Array.from({ length: 7 }, (_, i) => rev(`2026-11-1${i}`, 1));
     const r = dailyReviews(rows, t, { open: null, next: null });
     expect([r.mode, r.themes.length, r.deferred]).toEqual(['no-weekly', 5, 2]);
+  });
+});
+
+const st = (stage: number, last_result: string | null, due_on = '2026-12-10', status = 'pending') => ({ stage, last_result, due_on, status, last_reviewed_at: null });
+
+describe('memoryStrength', () => {
+  it('sobe com a etapa, cai com resultado ruim e atraso; encerrado vale 100', () => {
+    const t = '2026-12-08';
+    expect(memoryStrength(st(1, null), t)).toBe(25);
+    expect(memoryStrength(st(3, 'lembrei'), t)).toBe(75);
+    expect(memoryStrength(st(2, 'parcial'), t)).toBe(40);
+    expect(memoryStrength(st(1, 'esqueci', '2026-12-01'), t)).toBe(5);
+    expect(memoryStrength(st(3, 'lembrei', '2026-12-01', 'done'), t)).toBe(100);
+    expect([strengthLabel(100), strengthLabel(50), strengthLabel(25)]).toEqual(['Forte', 'Média', 'Fraca']);
+  });
+});
+
+describe('trainingQueue', () => {
+  it('mais fracos primeiro, com teto', () => {
+    const t = '2026-12-08', weak = st(1, 'esqueci'), mid = st(2, null), strong = st(3, 'lembrei', '2026-12-08', 'done');
+    expect(trainingQueue([strong, mid, weak], t, 2)).toEqual([weak, mid]);
+  });
+});
+
+describe('upcomingDays', () => {
+  it('conta as pendentes de cada um dos próximos dias, virando o mês', () => {
+    const d = upcomingDays([row('2026-12-01'), row('2026-12-01', 'done'), row('2026-11-30')], '2026-11-29', 3);
+    expect(d).toEqual([{ day: '2026-11-30', count: 1 }, { day: '2026-12-01', count: 1 }, { day: '2026-12-02', count: 0 }]);
   });
 });
