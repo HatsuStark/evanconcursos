@@ -56,15 +56,82 @@ const STYLES: Record<Exclude<BancaStyle, 'geral'>, { multipla: string; certo?: s
   },
 };
 
+// Fora de lei (medido nas mesmas provas: Português 7,2 mil, Matemática e Raciocínio 3,5 mil, Informática 3,5 mil).
+// Português: VUNESP, FCC e CEBRASPE fazem 85% a 97% das questões sobre um texto longo (1.700 a 2.500 caracteres), e o lote
+// da IA passa a ter um texto original compartilhado (`texto`); a FGV usa só 28% de texto e prefere frases soltas.
+// Informática fica separada da receita prática (limpeza, primeiros socorros), que não tem molde de banca.
+export type StyleKind = 'lei' | 'lingua' | 'calculo' | 'info' | 'pratica';
+const OTHER: Record<Exclude<BancaStyle, 'geral'>, Partial<Record<'lingua' | 'calculo' | 'info', { multipla: string; certo?: string; texto?: true }>>> = {
+  fgv: {
+    lingua: { multipla: `- Questões sem texto-base, sobre frases curtas: "Assinale a frase em que …", "Todas as frases a seguir … Assinale a frase em que …", com cada alternativa sendo uma frase completa (às vezes de autor conhecido, de domínio público, ou escrita por você) e, quando pedir, a análise depois de uma barra ("… / Modo.").
+- Também cobra argumentação e semântica: falácias num argumento entre aspas, tipos de definição, valores semânticos de preposições e conectivos, reescrita que mantém ou altera o sentido.` },
+    calculo: { multipla: `- Problema curto e direto (1 a 3 frases), sem história longa: "Considere as 6 letras da palavra MACAPA. O número de maneiras … é:", com a pergunta terminando em dois-pontos.
+- Alternativas só com o resultado, curtas, em ordem crescente e com ponto e vírgula (a última com ponto): "6;", "12;", "16;", "24;", "48.".
+- Cobra a ideia que destrava o problema (combinatória com restrição, probabilidade condicional, porcentagem sucessiva), não conta longa.` },
+    info: { multipla: `- Caso com um analista ou servidor do órgão (nome próprio: "O analista João está …", "Ana administra …") numa tarefa técnica, terminando em comando com dois-pontos ("Ana deve verificar o status do:").
+- Alternativas curtas, só o termo técnico (ferramenta, comando, protocolo, recurso), terminando com ponto e vírgula (a última com ponto); os distratores são termos vizinhos do mesmo ecossistema (kubectl × kubelet × kube-scheduler).` },
+  },
+  vunesp: {
+    lingua: { texto: true, multipla: `- Quase todas as questões sobre o texto-base: "A partir da leitura do texto, é correto afirmar que o autor", "De acordo com o texto, …", e as de gramática citam o trecho entre aspas com o parágrafo: "Em “… pode ser admirável, mas …” (1º parágrafo), a vírgula é opcional.".
+- Uma questão do lote pode ser de frase isolada com lacunas "_____" e o comando "Assinale a alternativa que, correta e respectivamente, completa as lacunas da frase, segundo a norma-padrão", alternativas "a ... à ... à".
+- Alternativas são frases completas, com ponto final.` },
+    calculo: { multipla: `- Problema de situação do dia a dia (comerciante, servidor, gari, compras, escala de trabalho) em 2 a 4 frases, que exige dois ou três passos (porcentagem sobre porcentagem, regra de três, proporção, área).
+- Comando que termina em "é igual a" ou "será"; alternativas com o valor e a unidade, em ordem crescente e com ponto final: "R$ 420,00.", "8 horas.".` },
+    info: { multipla: `- Situação de um usuário com o programa e a versão nomeados e "em sua configuração padrão" (MS-Windows 11, MS-Excel 2016, MS-Word, Microsoft Teams): o que ele fez e o que aparece; quando é planilha, mostre as células numa tabela em texto (linhas e colunas com valores).
+- Comando "Assinale a alternativa que contém a fórmula que …", "Essa funcionalidade é encontrada na opção:", "é correto afirmar que"; alternativas com o nome exato da opção, menu, atalho ou fórmula (=SOMARPRODUTO(B2:B5;C2:C5)).` },
+  },
+  fcc: {
+    lingua: { texto: true, multipla: `- Questões sobre o texto-base, com o trecho citado e o parágrafo entre parênteses: "O termo sublinhado acima pode ser substituído, sem prejuízo para o sentido do texto, por:" (alternativas de uma palavra), "Os pronomes destacados referem-se, respectivamente, a" (alternativas “serviço” e “Capeta”.), "O verbo destacado deve sua flexão ao termo destacado em:" (alternativas são trechos do texto).
+- Comandos curtos e alternativas curtas (uma palavra a uma linha).` },
+    calculo: { multipla: `- Raciocínio lógico com personagens: ordenação ("Rafael é mais velho do que Verônica, Jairo …. A lista ordenada, do mais jovem ao mais velho, é:"), associação (três pessoas, seis escolhas, pistas) e problema de 1º grau com números redondos.
+- Alternativas são as listas ou as afirmações completas ("Pedro escolheu Menta."); a resposta sai das pistas, sem conta longa.` },
+  },
+  cebraspe: {
+    lingua: { texto: true, multipla: `- Questões sobre o texto-base, cada uma citando a passagem e onde ela está (primeiro período do quarto parágrafo).`,
+      certo: `- Itens sobre o texto-base, como no CEBRASPE: o comando "Julgue o item a seguir, relativo aos aspectos linguísticos do texto." ou "Julgue o item seguinte, a respeito das ideias do texto." e uma afirmação que cita a passagem e o lugar dela ("Na estrutura “tenham sido desenvolvidos” (primeiro período do quarto parágrafo), …").
+- Tipos: reescrita ou supressão "sem prejuízo da correção gramatical (e dos sentidos) do texto", justificativa de concordância ou de vírgula, referente, inferência ("Depreende-se da leitura do texto que …").` },
+    calculo: { multipla: `- Situação com dados (uma amostra, uma tabela em texto, uma proposição) seguida de "Nessa situação, …".`,
+      certo: `- Uma situação hipotética com dados (valores de uma amostra, quartis, uma proposição simbólica) e itens a julgar: "Com base na situação hipotética precedente, julgue o item que se segue." e a afirmação ("A moda dos valores da amostra é igual a R$ 47 mil.").
+- Em lógica, a tradução simbólica de uma frase com quantificadores ou conectivos, ou a equivalência e a negação.` },
+    info: { multipla: `- "Em relação a …, …" com alternativas de uma linha.`,
+      certo: `- O comando "Julgue o item a seguir, a respeito de …" e uma afirmação técnica de uma ou duas frases; quando for planilha, mostre as células numa tabela em texto e afirme o resultado de uma fórmula ("Se for digitada a fórmula =CONT.VALORES(B3:E6) na célula B8, o resultado será 12.").` },
+  },
+};
+
+// Português no molde da banca que cobra sobre texto: o lote ganha um texto original compartilhado.
+export const needsText = (style: BancaStyle, kind: StyleKind) => kind === 'lingua' && style !== 'geral' && !!OTHER[style].lingua?.texto;
+
 // Bloco do prompt com o molde da banca e a exigência de combinar dispositivos. `combine`: quantas questões do lote juntam
 // dois dispositivos (0 quando o tema não tem dois dispositivos para juntar).
-export function styleBlock(style: BancaStyle, ce: boolean, combine: number) {
-  const s = style === 'geral' ? null : STYLES[style];
-  const how = s?.combina ?? 'caso concreto cuja resposta depende de dois dispositivos (a regra de um e a exceção, o prazo ou a consequência de outro), ou afirmativas tiradas de dispositivos diferentes.';
+export function styleBlock(style: BancaStyle, ce: boolean, combine: number, kind: StyleKind = 'lei') {
+  if (style === 'geral' || kind === 'pratica') {
+    return combine ? `- Combinação de dispositivos: pelo menos ${combine} questões do lote exigem juntar dois dispositivos diferentes das fontes para chegar à resposta: caso concreto cuja resposta depende de dois dispositivos (a regra de um e a exceção, o prazo ou a consequência de outro), ou afirmativas tiradas de dispositivos diferentes. Nessas, liste os dois em "dispositivos".` : '';
+  }
+  if (kind !== 'lei') {
+    const o = OTHER[style][kind];
+    if (!o) return '';
+    return `Como a banca cobra (siga este molde; onde ele diferir da receita acima, vale o molde):\n${ce && o.certo ? o.certo : o.multipla}${needsText(style, kind) ? `\n- Texto-base: escreva primeiro, em "texto", um texto original seu (crônica, artigo de opinião ou reportagem), de 1.500 a 2.200 caracteres, em 4 a 6 parágrafos separados por linha em branco, com material para todas as questões do lote: construções que a banca analisa no tema, vocabulário menos comum, referentes e ideias para inferir. Todas as questões são sobre ele, e cada uma cita entre aspas o trecho que analisa e o parágrafo ("(2º parágrafo)"); o trecho citado tem de estar no texto, palavra por palavra.` : ''}`;
+  }
+  const s = STYLES[style];
   return [
-    s ? `Como a banca cobra (siga este molde):\n${ce && s.certo ? s.certo : s.multipla}` : '',
-    combine ? `- Combinação de dispositivos: pelo menos ${combine} questões do lote exigem juntar dois dispositivos diferentes das fontes para chegar à resposta, na forma da banca: ${how} Nessas, liste os dois em "dispositivos".` : '',
+    `Como a banca cobra (siga este molde):\n${ce && s.certo ? s.certo : s.multipla}`,
+    combine ? `- Combinação de dispositivos: pelo menos ${combine} questões do lote exigem juntar dois dispositivos diferentes das fontes para chegar à resposta, na forma da banca: ${s.combina} Nessas, liste os dois em "dispositivos".` : '',
   ].filter(Boolean).join('\n');
+}
+
+// Tipo do tema para o molde: Informática sai da receita prática (que vale também para limpeza e primeiros socorros).
+export const styleKind = (kind: 'lei' | 'pratica' | 'lingua' | 'calculo', subject: string, title: string): StyleKind =>
+  kind === 'pratica' && /\b(informatica|tecnologia da informacao|computacao|sistemas operacionais|banco de dados|redes de computadores|planilha|excel|word|windows)\b/.test(normalizeText(`${subject} ${title}`)) ? 'info' : kind;
+
+// Os trechos citados entre aspas pelas questões estão no texto-base? A questão que cita trecho que não está nele sai.
+export function quotesInText(q: { enunciado: string; alternativas: string[] }, texto: string) {
+  const t = normalizeText(texto);
+  // Cada par de aspas é consumido inteiro, também o curto ("contudo"): pedir tamanho mínimo na regex fazia ela recomeçar na
+  // aspa de fechamento e capturar o que está entre duas citações. Citação curta (uma ou duas palavras) não é conferida.
+  const quotes = [...[q.enunciado, ...q.alternativas].join('\n').matchAll(/[“"]([^”"]*)[”"]/g)]
+    .map((m) => normalizeText(m[1]!.replace(/…|\.\.\./g, ' '))).filter((s) => s.split(' ').length >= 3);
+  // Trecho com reticências ("… pode ser admirável, mas …") vale se cada palavra dele estiver no texto.
+  return quotes.every((s) => t.includes(s) || s.split(' ').filter((w) => w.length > 3).every((w) => t.includes(w)));
 }
 
 // Quantas do lote combinam dispositivos: duas em lote de 4 ou mais, uma em lote menor; nenhuma com menos de dois trechos

@@ -8,7 +8,7 @@ import { casesText, type GuideCase } from '../ai/guide-cases.ts';
 import { unverifiedPrecedents, type Court, type PrecedentKind } from '../legal/juris.ts';
 import { normalizeText } from '../ai/notice.ts';
 import { roleContext } from '../ai/plan.ts';
-import { bancaStyle, combineTarget, styleBlock, type BancaStyle } from './banca-style.ts';
+import { bancaStyle, combineTarget, styleBlock, styleKind, type BancaStyle } from './banca-style.ts';
 
 // qgen-v2: média a difícil de verdade. A v1 saía genérica ("assinale a correta" sobre o tema inteiro, só caput, distratores
 // absurdos como "a arbitragem é vedada"). Agora o prompt traz questões reais da banca no tema como modelo de estilo e nível,
@@ -29,7 +29,10 @@ import { bancaStyle, combineTarget, styleBlock, type BancaStyle } from './banca-
 // enunciado, comando e forma das alternativas de cada uma. Em tema de lei com dois ou mais trechos, parte do lote junta
 // dois dispositivos, na forma da banca, e a questão diz quais usou ("dispositivos", gravado em ia_dispositivos para medir).
 // O estilo entra na chave do tema: questão no molde da FGV não serve a quem faz CEBRASPE.
-export const GENERATED_PROMPT_VERSION = 'qgen-v6';
+// qgen-v7: molde da banca também fora de lei (Português, Matemática e Raciocínio, Informática). Em Português no molde
+// da VUNESP, FCC e CEBRASPE, o lote traz um texto original ("texto") e todas as questões são sobre ele; a questão que
+// cita trecho que não está no texto sai (quotesInText).
+export const GENERATED_PROMPT_VERSION = 'qgen-v7';
 export const GENERATED_BANCA = 'Inédita (IA)';
 export const GENERATED_MAX = 5;
 
@@ -48,6 +51,7 @@ export function generatedRoom(o: { missing: number; sessionQids: string[]; apiDr
 }
 
 export const GeneratedQuestions = z.object({
+  texto: z.string().describe('Texto-base original, só quando as regras pedirem; senão, vazio.'),
   questoes: z.array(z.object({
     // Primeiro campo de propósito: a IA planeja a regra e as trocas antes de escrever o enunciado e as alternativas.
     fundamento: z.string().describe('Escreva antes do enunciado. O que decide a resposta (dispositivo de lei, regra, procedimento ou a conta) e o detalhe que os distratores trocam, em até 40 palavras.'),
@@ -187,7 +191,7 @@ Regras:
 - Enunciado autossuficiente: o candidato não vê a apostila nem os trechos de lei que você recebeu. Nunca escreva "segundo a apostila", "conforme o trecho" ou "de acordo com o texto fornecido"; cite a lei pelo nome, como a banca faz.${ce ? '' : '\n- Comando negativo ("INCORRETA", "EXCETO") em no máximo uma questão do lote, com a palavra em maiúsculas.'}
 Como chegar à dificuldade média a difícil:
 ${RECIPES[kind]}
-${kind === 'lei' ? styleBlock(style, ce, combine) : ''}
+${styleBlock(style, ce, combine, styleKind(kind, p.subject, p.title))}
 - Alternativas de tamanho parecido; a correta não pode ser a mais longa nem a mais detalhada.
 - Variedade: antes de escrever, liste os pontos cobráveis das fontes (cada parágrafo, inciso, prazo, exceção, conceito, legitimado, consequência) e dê a cada questão do lote um ponto diferente, ainda não cobrado pelas questões já criadas. Duas questões nunca têm a mesma resposta certa. Se os pontos mais conhecidos já foram cobrados, vá aos menos óbvios em vez de repeti-los.
 - Varie também a forma: personagens, fatos, começo do enunciado e comando diferentes entre as questões e diferentes das já criadas. Os fatos do caso concreto têm de importar para a resposta; caso que é só moldura (some e a questão continua igual) vira pergunta direta.
@@ -205,6 +209,28 @@ export function fixListPunctuation(alts: string[]) {
   return alts.map((t, i) => t.replace(/[;.]\s*$/, '') + (i === alts.length - 1 ? '.' : ';'));
 }
 type GenQ = z.infer<typeof GeneratedQuestions>['questoes'][number];
+// Valor de uma alternativa só numérica: "R$ 1.020,00.", "8 horas.", "4/9;", "0,125;", "23%". NaN se não for.
+export function numValue(t: string) {
+  const s = t.replace(/^R\$\s*/, '').replace(/[;.]\s*$/, '').replace(/\s*(%|horas?|dias?|metros?|m²|anos?|meses|minutos?|reais|pessoas|unidades)$/i, '').trim();
+  const frac = s.match(/^(-?\d+)\s*\/\s*(\d+)$/);
+  if (frac) return Number(frac[1]) / Number(frac[2]);
+  return /^-?[\d.]*\d(,\d+)?$/.test(s) ? Number(s.replace(/\.(?=\d{3}\b)/g, '').replace(',', '.')) : NaN;
+}
+export const numericAlts = (alts: string[]) => alts.length >= 4 && alts.every((t) => Number.isFinite(numValue(t)));
+
+// Enunciado da IA em HTML: parágrafos por linha em branco, quebra de linha como <br> e tabela em texto ("| A | B |") como
+// <table>; a tela não preserva quebras, e a planilha de Informática virava uma linha só.
+export function aiHtml(text: string) {
+  return text.split(/\n\s*\n/).map((block) => {
+    const lines = block.split('\n').map((l) => l.trim()).filter(Boolean);
+    if (lines.length >= 2 && lines.every((l) => l.startsWith('|'))) {
+      const rows = lines.filter((l) => !/^\|[\s:|-]+\|?$/.test(l)).map((l) => l.replace(/^\||\|$/g, '').split('|').map((c) => marksToHtml(c.trim())));
+      return `<table>${rows.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join('')}</tr>`).join('')}</table>`;
+    }
+    return `<p>${lines.map(marksToHtml).join('<br>')}</p>`;
+  }).join('');
+}
+
 export function arrangeBatch(qs: GenQ[], rand: () => number = Math.random): GenQ[] {
   const letters = ['A', 'B', 'C', 'D', 'E'];
   for (let i = letters.length - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); [letters[i], letters[j]] = [letters[j]!, letters[i]!]; }
@@ -220,12 +246,15 @@ export function arrangeBatch(qs: GenQ[], rand: () => number = Math.random): GenQ
     const letter = letters[slot++ % 5]!;
     const rest = others.map((t) => ({ t, k: rand() })).sort((a, b) => a.k - b.k).map((x) => x.t);
     rest.splice(letter.charCodeAt(0) - 65, 0, alts[right]!);
-    return [{ ...q, alternativas: fixListPunctuation(rest), gabarito: letter }];
+    const placed = rest.map((t, i) => ({ t, right: i === letter.charCodeAt(0) - 65 }));
+    // Resultado numérico (6; 12; R$ 420,00.; 4/9): as bancas põem em ordem crescente, e a letra certa segue a ordem.
+    const ordered = numericAlts(alts) ? [...placed].sort((x, y) => numValue(x.t) - numValue(y.t)) : placed;
+    return [{ ...q, alternativas: fixListPunctuation(ordered.map((x) => x.t)), gabarito: String.fromCharCode(65 + ordered.findIndex((x) => x.right)) }];
   });
 }
 
 // Questão no formato público das questões reais, mais a marca do tema para reaproveitar.
-export function toPublic(q: Omit<GenQ, 'dispositivos'> & { dispositivos?: string[] }, p: { qid: string; format: string; materia: string; assunto: string; theme: string; year: number; sources?: number; juris?: number; style?: BancaStyle }) {
+export function toPublic(q: Omit<GenQ, 'dispositivos'> & { dispositivos?: string[] }, p: { qid: string; format: string; materia: string; assunto: string; theme: string; year: number; sources?: number; juris?: number; style?: BancaStyle; texto?: string }) {
   const ce = /certo/i.test(p.format) || !q.alternativas.length;
   const alternativas = ce ? [{ letra: 'C', texto: 'Certo', imagens: [] as string[] }, { letra: 'E', texto: 'Errado', imagens: [] as string[] }]
     : q.alternativas.slice(0, 5).map((t, i) => ({ letra: String.fromCharCode(65 + i), texto: marksToHtml(t.replace(/^\s*[A-Ea-e]\s*[).:-]\s*/, '')), imagens: [] as string[] }));
@@ -236,8 +265,9 @@ export function toPublic(q: Omit<GenQ, 'dispositivos'> & { dispositivos?: string
   return {
     payload: {
       // O formato das questões do banco é HTML: texto escapado, e o trecho marcado em negrito.
-      qid: p.qid, enunciado: marksToHtml(q.enunciado.trim()), tipo: ce ? 'certo e errado' : 'multipla escolha', dificuldade: '4', alternativas,
-      textos: [] as string[], anexos: [] as string[], prova: { banca: GENERATED_BANCA, ano: p.year, orgao: '', cargo: '' },
+      qid: p.qid, enunciado: aiHtml(q.enunciado.trim()), tipo: ce ? 'certo e errado' : 'multipla escolha', dificuldade: '4', alternativas,
+      // Texto-base do lote (Português no molde da banca), em parágrafos.
+      textos: p.texto?.trim() ? [p.texto.trim().split(/\n\s*\n/).map((t) => `<p>${marksToHtml(t.trim())}</p>`).join('')] : [] as string[], anexos: [] as string[], prova: { banca: GENERATED_BANCA, ano: p.year, orgao: '', cargo: '' },
       materia: p.materia, assunto: p.assunto, ia_tema: p.theme, ia_versao: GENERATED_PROMPT_VERSION,
       // Quantos artigos oficiais a IA recebeu: tema que cita artigos só reaproveita questões feitas com o texto da lei.
       ia_fontes: p.sources ?? 0,

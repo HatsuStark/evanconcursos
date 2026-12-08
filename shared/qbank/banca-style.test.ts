@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { bancaStyle, combineTarget, styleBlock } from './banca-style.ts';
-import { fixListPunctuation, generatedPrompt, generatedTheme } from './generated.ts';
+import { bancaStyle, combineTarget, needsText, quotesInText, styleBlock, styleKind } from './banca-style.ts';
+import { aiHtml, arrangeBatch, fixListPunctuation, generatedPrompt, generatedTheme, numValue, toPublic } from './generated.ts';
 
 describe('molde da banca nas questões da IA', () => {
   it('reconhece as quatro bancas pelo nome do edital', () => {
@@ -52,5 +52,57 @@ describe('molde da banca fora de lei', () => {
   it('tema de língua não recebe o molde de lei', () => {
     const p = generatedPrompt({ banca: 'FGV', cargo: '', subject: 'Língua Portuguesa', title: 'Crase', keyword: '', law: [], format: 'multipla escolha', n: 5, avoid: [] });
     expect(p).not.toMatch(/Município Alfa/);
+  });
+});
+
+describe('molde da banca em Português, Matemática e Informática', () => {
+  const base = { cargo: '', keyword: '', law: [], format: 'multipla escolha', n: 5, avoid: [] };
+  it('Português da VUNESP, FCC e CEBRASPE pede texto-base; o da FGV, frases soltas', () => {
+    expect(needsText('vunesp', 'lingua')).toBe(true);
+    expect(needsText('cebraspe', 'lingua')).toBe(true);
+    expect(needsText('fgv', 'lingua')).toBe(false);
+    expect(needsText('geral', 'lingua')).toBe(false);
+    expect(generatedPrompt({ ...base, banca: 'VUNESP', subject: 'Língua Portuguesa', title: 'Pontuação' })).toMatch(/Texto-base: escreva primeiro/);
+    expect(generatedPrompt({ ...base, banca: 'FGV', subject: 'Língua Portuguesa', title: 'Pontuação' })).toMatch(/Assinale a frase em que/);
+    expect(generatedPrompt({ ...base, banca: 'FGV', subject: 'Língua Portuguesa', title: 'Pontuação' })).not.toMatch(/Texto-base: escreva/);
+  });
+  it('Informática tem molde próprio; limpeza e primeiros socorros ficam sem molde', () => {
+    expect(styleKind('pratica', 'Noções de Informática', 'Excel')).toBe('info');
+    expect(styleKind('pratica', 'Conhecimentos Específicos', 'Higienização e limpeza')).toBe('pratica');
+    expect(generatedPrompt({ ...base, banca: 'VUNESP', subject: 'Noções de Informática', title: 'Planilhas no Excel' })).toMatch(/configuração padrão/);
+    expect(styleBlock('vunesp', false, 0, 'pratica')).toBe('');
+  });
+  it('Matemática da FGV: resultado curto com ponto e vírgula', () => {
+    expect(generatedPrompt({ ...base, banca: 'FGV', subject: 'Matemática', title: 'Análise combinatória' })).toMatch(/MACAPA/);
+  });
+  it('questão que cita trecho fora do texto sai; com reticências, vale cada palavra', () => {
+    const texto = 'Estamos habituados a considerar a coragem a ausência de medo. Bem, uma pessoa assim pode ser admirável, mas não penso que a palavra seja a mais adequada.';
+    expect(quotesInText({ enunciado: 'Em “uma pessoa assim pode ser admirável” (1º parágrafo), a vírgula…', alternativas: [] }, texto)).toBe(true);
+    expect(quotesInText({ enunciado: 'Em “… pode ser admirável, mas não penso …” (1º parágrafo)…', alternativas: [] }, texto)).toBe(true);
+    expect(quotesInText({ enunciado: 'Em “a bravura dos navegantes portugueses” (2º parágrafo)…', alternativas: [] }, texto)).toBe(false);
+  });
+  it('aspas curtas no meio não desalinham a conferência (caso real do teste)', () => {
+    const texto = 'Enganava-se, contudo, pois a máquina apenas multiplicou o volume de incidentes que exigem discernimento humano.';
+    expect(quotesInText({ enunciado: 'Considere o trecho: "Enganava-se, contudo, pois a máquina apenas multiplicou o volume de incidentes..." (2º parágrafo).',
+      alternativas: ['a conjunção "contudo" está intercalada, o que torna obrigatório o isolamento.', 'a troca de "contudo" por "portanto" manteria o sentido.'] }, texto)).toBe(true);
+  });
+  it('alternativas numéricas em ordem crescente, com a letra certa acompanhando', () => {
+    for (let i = 0; i < 5; i++) {
+      const [q] = arrangeBatch([{ enunciado: 'A probabilidade é:', alternativas: ['4/9;', '1/2;', '23/45;', '3/5;', '2/3.'], gabarito: 'A', fundamento: '', dispositivos: [] }]);
+      expect(q!.alternativas).toEqual(['4/9;', '1/2;', '23/45;', '3/5;', '2/3.']);
+      expect(q!.gabarito).toBe('A');
+    }
+    expect(numValue('R$ 1.020,00.')).toBe(1020);
+    expect(numValue('8 horas.')).toBe(8);
+    expect(numValue('Pedro escolheu Menta.')).toBeNaN();
+  });
+  it('enunciado da IA: parágrafos, quebras e tabela em texto viram HTML', () => {
+    expect(aiHtml('Planilha:\n\n| | A | B |\n|---|---|---|\n| 1 | 10 | Cível |\n\nNa célula C1:\n=PROCV(25; A2:B5; 2)'))
+      .toBe('<p>Planilha:</p><table><tr><td></td><td>A</td><td>B</td></tr><tr><td>1</td><td>10</td><td>Cível</td></tr></table><p>Na célula C1:<br>=PROCV(25; A2:B5; 2)</p>');
+  });
+  it('o texto-base vai para textos em parágrafos', () => {
+    const r = toPublic({ enunciado: 'A partir da leitura do texto, é correto afirmar que o autor', alternativas: ['um', 'dois', 'três', 'quatro', 'cinco'], gabarito: 'A', fundamento: '' },
+      { qid: 'ia-1', format: 'multipla escolha', materia: 'Língua Portuguesa', assunto: 'Interpretação', theme: 't', year: 2026, texto: 'Primeiro parágrafo.\n\nSegundo <parágrafo>.' })!;
+    expect(r.payload.textos).toEqual(['<p>Primeiro parágrafo.</p><p>Segundo &lt;parágrafo&gt;.</p>']);
   });
 });
