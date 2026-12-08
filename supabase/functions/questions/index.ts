@@ -7,6 +7,7 @@
 //   {action:'hint', qid, level, taskId?}  → dicas em graus até `level` (cache por questão); registra o grau usado
 // A chave da Quest API e o gabarito ficam só no servidor. taskId é opcional fora do cronograma.
 import { generateJson, type GeminiUsage } from '../../../shared/ai/gemini.ts';
+import { bancaStyle, type BancaStyle } from '../../../shared/qbank/banca-style.ts';
 import { arrangeBatch, generatedRoom, GENERATED_EXAMPLES, GENERATED_MAX, GENERATED_PROMPT_VERSION, GeneratedQuestions, generatedJsonSchema, generatedPrompt, generatedTheme, guideDigest, toPublic, citesUnknownPrecedent, answerText, coveredLine, dropRepeated, GENERATED_JURIS_MAX, type GenJuris } from '../../../shared/qbank/generated.ts';
 import { guideCacheKey, roleSpecific } from '../../../shared/ai/guide.ts';
 import { missingMark } from '../../../shared/ai/marks.ts';
@@ -409,7 +410,9 @@ Deno.serve(async (req) => {
       const { data: nt } = await auth.client.from('notices').select('board, role_name, role_duties, structure').eq('id', subject.notice_id).single();
       const cargo = String(nt?.role_name ?? '');
       // Específicas e tema sobre o cargo: as questões de um cargo não servem a outro.
-      const theme = generatedTheme(filter.materia ?? subject.name, sess!.title, (subject as { is_core?: boolean }).is_core || roleSpecific({ title: sess!.title, topics: [] }) ? cargo : '');
+      // Molde da banca do edital (FGV, VUNESP, FCC, CEBRASPE): entra na chave, porque a questão no molde de uma não serve à outra.
+      const style = bancaStyle(String(nt?.board ?? ''));
+      const theme = generatedTheme(filter.materia ?? subject.name, sess!.title, (subject as { is_core?: boolean }).is_core || roleSpecific({ title: sess!.title, topics: [] }) ? cargo : '', style);
       // Só as da versão atual do prompt: as antigas saíam genéricas demais. Tema que cita artigos de lei conhecida só
       // reaproveita as feitas com o texto oficial (antes de a norma entrar na base, a IA escrevia de memória).
       const grounded = !!storedLawRefs(sess!.law_refs) || findLawRefs(sess!.title, subject.name, await ownLaws(admin, auth.user.id)).some((r) => r.ranges.length);
@@ -443,7 +446,7 @@ Deno.serve(async (req) => {
         timedOut = true;
         return [];
       }
-      const job = create(all, n - reuse.length, inBackground ? genUsage : usage, nt, cargo, theme)
+      const job = create(all, n - reuse.length, inBackground ? genUsage : usage, nt, cargo, theme, style)
         .finally(() => admin.from('qbank_generation_locks').delete().eq('theme', theme).then(() => {}, () => {}));
       if (inBackground) {
         const t0 = Date.now();
@@ -469,7 +472,7 @@ Deno.serve(async (req) => {
       return !!data?.length;
     };
     // Gera um lote de inéditas e grava no banco (servem a este pedido, ao próximo e a outros estudantes do mesmo tema).
-    const create = async (all: PublicQuestion[], missing: number, u: GeminiUsage, nt: { board?: unknown; role_duties?: unknown; structure?: unknown } | null, cargo: string, theme: string): Promise<PublicQuestion[]> => {
+    const create = async (all: PublicQuestion[], missing: number, u: GeminiUsage, nt: { board?: unknown; role_duties?: unknown; structure?: unknown } | null, cargo: string, theme: string, style: BancaStyle): Promise<PublicQuestion[]> => {
       try {
         const { data: ss } = await auth.client.from('study_sessions').select('topic_ids').eq('id', sid).single();
         const { data: tt } = ss?.topic_ids?.length ? await auth.client.from('notice_topics').select('id, text').in('id', ss.topic_ids) : { data: [] };
@@ -485,13 +488,16 @@ Deno.serve(async (req) => {
         // Apostila completa da sessão (a mesma chave da study-guide): base do conteúdo das questões, quando já existe.
         const { data: guide } = await admin.from('study_guides').select('content')
           .eq('cache_key', guideCacheKey({ depth: 'completa', banca: String(nt?.board ?? ''), subject: subject.name, title: sess!.title, topics, law, cargo })).maybeSingle();
-        // Modelos de estilo e nível: as questões reais que a triagem aprovou nesta sessão; sem elas, as do cache nos assuntos dela.
+        // Modelos de estilo e nível: as questões reais que a triagem aprovou nesta sessão; sem elas, as do cache nos assuntos
+        // dela. As da mesma banca do edital vêm primeiro (o molde em banca-style.ts diz a forma; o exemplo mostra o nível).
         const { data: ok } = await admin.from('qbank_relevance').select('qid').eq('session_id', sid).eq('relevant', true).limit(10);
         const okIds = (ok ?? []).map((r) => r.qid as string).filter((id) => !id.startsWith('ia-'));
-        let { data: ex } = okIds.length ? await admin.from('qbank_questions').select('payload, gabarito').in('qid', okIds).limit(GENERATED_EXAMPLES) : { data: [] };
+        let { data: ex } = okIds.length ? await admin.from('qbank_questions').select('payload, gabarito').in('qid', okIds).limit(10) : { data: [] };
         if (!ex?.length && filter.materia && filter.assuntos.length) {
-          ({ data: ex } = await admin.from('qbank_questions').select('payload, gabarito').eq('materia', filter.materia).in('assunto', filter.assuntos).not('qid', 'like', 'ia-%').limit(GENERATED_EXAMPLES));
+          ({ data: ex } = await admin.from('qbank_questions').select('payload, gabarito').eq('materia', filter.materia).in('assunto', filter.assuntos).not('qid', 'like', 'ia-%').limit(40));
         }
+        const sameBanca = (r: { payload: unknown }) => style !== 'geral' && bancaStyle(String((r.payload as PublicQuestion).prova?.banca ?? '')) === style ? 0 : 1;
+        ex = [...(ex ?? [])].sort((a, b) => sameBanca(a) - sameBanca(b)).slice(0, GENERATED_EXAMPLES);
         const examples = (ex ?? []).map((r) => {
           const q = r.payload as PublicQuestion;
           return { enunciado: q.enunciado, alternativas: /certo/i.test(String(q.tipo ?? '')) ? [] : q.alternativas.map((a) => a.texto), gabarito: String(r.gabarito ?? ''), banca: q.prova?.banca ?? '' };
@@ -505,7 +511,7 @@ Deno.serve(async (req) => {
             juris, guide: guide ? guideDigest(guide.content) : '', duties: String(nt?.role_duties ?? ''), otherRoles: ((nt?.structure as { otherRoles?: string[] } | null)?.otherRoles ?? []).map(String) }) }] });
         u.inputTokens += r.usage.inputTokens; u.outputTokens += r.usage.outputTokens; u.thinkingTokens += r.usage.thinkingTokens;
         const rows = dropRepeated(arrangeBatch(r.data.questoes).filter((q) => !citesUnknownPrecedent(q, juris)), all.map((q) => answerText(q.enunciado, alts(q), madeKeys.get(q.qid) ?? ''))).map((q) => toPublic(q, {
-          qid: `ia-${crypto.randomUUID()}`, format, materia: filter.materia ?? subject.name, assunto: filter.assuntos[0] ?? sess!.title, theme, year: new Date().getFullYear(), sources: law.length, juris: juris.length,
+          qid: `ia-${crypto.randomUUID()}`, format, materia: filter.materia ?? subject.name, assunto: filter.assuntos[0] ?? sess!.title, theme, year: new Date().getFullYear(), sources: law.length, juris: juris.length, style,
         })).filter((x) => x !== null);
         if (rows.length) await admin.from('qbank_questions').insert(rows.map((x) => ({ qid: x.payload.qid, materia: x.payload.materia, assunto: x.payload.assunto, payload: x.payload, gabarito: x.gabarito })));
         return rows.map((x) => x.payload as unknown as PublicQuestion);

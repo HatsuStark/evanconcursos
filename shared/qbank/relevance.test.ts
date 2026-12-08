@@ -108,7 +108,7 @@ describe('qgen-v3: receita por tipo de tema e alternativas embaralhadas', () => 
     const d = guideDigest({ secoes: [{ titulo: 'Limpeza', texto: 'Do mais limpo para o mais sujo.', exemplos: ['Pia antes do vaso'] }], quadros: [{ titulo: 'Produtos', colunas: ['Uso', 'Produto'], linhas: [['Piso', 'Detergente']] }], memorizar: ['Nunca misturar cloro e amônia'], pegadinhas: ['Água sanitária não limpa, desinfeta'] });
     for (const t of ['Do mais limpo', 'Pia antes do vaso', 'Piso / Detergente', 'cloro e amônia', 'não limpa, desinfeta']) expect(d).toContain(t);
   });
-  const q = (alts: string[], gab = 'A') => ({ enunciado: 'Enunciado longo o bastante', alternativas: alts, gabarito: gab, fundamento: '' });
+  const q = (alts: string[], gab = 'A') => ({ enunciado: 'Enunciado longo o bastante', alternativas: alts, gabarito: gab, fundamento: '', dispositivos: [] as string[] });
   const five = (i: number) => ['certa resposta aqui', 'distrator um aqui', 'distrator dois aqui', 'distrator três aqui', 'distrator quatro aqui'].map((t, j) => `${t} ${i}${j}`);
   it('espalha a correta pelas letras e mantém o gabarito apontando para ela', () => {
     let seed = 7; const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);

@@ -8,6 +8,7 @@ import { casesText, type GuideCase } from '../ai/guide-cases.ts';
 import { unverifiedPrecedents, type Court, type PrecedentKind } from '../legal/juris.ts';
 import { normalizeText } from '../ai/notice.ts';
 import { roleContext } from '../ai/plan.ts';
+import { bancaStyle, combineTarget, styleBlock, type BancaStyle } from './banca-style.ts';
 
 // qgen-v2: média a difícil de verdade. A v1 saía genérica ("assinale a correta" sobre o tema inteiro, só caput, distratores
 // absurdos como "a arbitragem é vedada"). Agora o prompt traz questões reais da banca no tema como modelo de estilo e nível,
@@ -24,7 +25,11 @@ import { roleContext } from '../ai/plan.ts';
 // caso de moldura e a mesma resposta certa. A lista de "já criadas" levava só o começo do enunciado (a moldura), sem o
 // ponto cobrado; agora leva o comando e a resposta certa (coveredLine). O prompt manda dar um ponto diferente das fontes
 // a cada questão e variar a situação, e o código descarta a questão cuja resposta certa repete a de outra (sameAnswer).
-export const GENERATED_PROMPT_VERSION = 'qgen-v5';
+// qgen-v6: molde da banca (banca-style.ts, medido nas questões reais de FGV, VUNESP, FCC e CEBRASPE): formato do
+// enunciado, comando e forma das alternativas de cada uma. Em tema de lei com dois ou mais trechos, parte do lote junta
+// dois dispositivos, na forma da banca, e a questão diz quais usou ("dispositivos", gravado em ia_dispositivos para medir).
+// O estilo entra na chave do tema: questão no molde da FGV não serve a quem faz CEBRASPE.
+export const GENERATED_PROMPT_VERSION = 'qgen-v6';
 export const GENERATED_BANCA = 'Inédita (IA)';
 export const GENERATED_MAX = 5;
 
@@ -46,6 +51,7 @@ export const GeneratedQuestions = z.object({
   questoes: z.array(z.object({
     // Primeiro campo de propósito: a IA planeja a regra e as trocas antes de escrever o enunciado e as alternativas.
     fundamento: z.string().describe('Escreva antes do enunciado. O que decide a resposta (dispositivo de lei, regra, procedimento ou a conta) e o detalhe que os distratores trocam, em até 40 palavras.'),
+    dispositivos: z.array(z.string()).describe('Rótulos, como nos colchetes das fontes, dos dispositivos de lei que a resposta exige (ex.: "CPC, art. 238"); vazio se não há trecho de lei.'),
     enunciado: z.string().describe('Trecho chamado de "destacado" no comando vai entre **duplo asterisco**.'),
     alternativas: z.array(z.string()).describe('5 alternativas sem a letra; vazio em certo ou errado.'),
     gabarito: z.string().describe('Letra correta (A a E) ou C/E em certo ou errado.'),
@@ -99,7 +105,9 @@ export const GENERATED_EXAMPLES = 3;
 // Chave do tema: a mesma sessão (matéria + título) reaproveita as questões já criadas, de qualquer estudante.
 // `cargo`: em conhecimentos específicos e em tema sobre o cargo, a questão depende das atribuições dele (Agente Escolar ×
 // Agente de Segurança Escolar no mesmo tema "O espaço escolar"), então o cargo entra na chave.
-export const generatedTheme = (materia: string, title: string, cargo = '') => normalizeText(`${materia} | ${title}${cargo ? ` | ${cargo}` : ''}`);
+// `style`: o molde da banca (banca-style.ts); 'geral' fica fora da chave.
+export const generatedTheme = (materia: string, title: string, cargo = '', style: BancaStyle = 'geral') =>
+  normalizeText(`${materia} | ${title}${cargo ? ` | ${cargo}` : ''}${style !== 'geral' ? ` | estilo ${style}` : ''}`);
 
 // Tipo do tema, que muda o que é "difícil": em lei, o detalhe do dispositivo; em tema prático (limpeza, EPIs, primeiros
 // socorros, rotina escolar), a conduta certa entre condutas quase certas; em língua, a regra aplicada a um trecho; em
@@ -116,10 +124,10 @@ export function themeKind(p: { subject: string; title: string; law: GenSource[] 
 }
 
 const RECIPES: Record<ThemeKind, string> = {
-  lei: `- Pelo menos metade das questões é um caso concreto (personagens, fatos e um pedido ao candidato) que exige aplicar a regra, não só reconhecê-la.
+  lei: `- Pelo menos metade das questões é um caso concreto (personagens, fatos e um pedido ao candidato) que exige aplicar a regra, não só reconhecê-la; quando o molde da banca, mais abaixo, der outra proporção, vale o molde.
 - Cobre parágrafos, incisos, exceções, ressalvas ("salvo", "exceto", "independentemente de") e a combinação de dois dispositivos do tema; evite questão que se resolve só com o caput mais conhecido.
 - Cada distrator é quase verdadeiro: parte do texto da lei e troca um único detalhe (prazo, sujeito, exceção, consequência, "pode" × "deve", absoluta × relativa, de ofício × a requerimento). O erro tem de exigir atenção para ser visto.
-- Proibido distrator absurdo ou que contradiz o princípio mais básico do tema (ex.: "a arbitragem é vedada"), e proibido marcar o erro com "exclusivamente", "jamais", "sempre", "vedado" quando só essas palavras tornam a alternativa falsa.
+- Proibido distrator absurdo ou que contradiz o princípio mais básico do tema (ex.: "a arbitragem é vedada"), e proibido marcar o erro com "jamais", "sempre", "vedado" quando só essas palavras tornam a alternativa falsa. "Privativamente" ou "exclusivamente" só como a troca de um detalhe que a lei define (competência privativa × comum, legitimado exclusivo × concorrente).
 - Comando específico, como na prova (ex.: "Nessa situação, de acordo com o CPC, …", "Assinale a alternativa que indica corretamente o juízo competente").`,
   pratica: `- Pelo menos metade das questões é uma situação do dia a dia do cargo (o que aconteceu, onde, com quem) que pede a conduta, o procedimento, o material ou a ordem certa.
 - Cobre o porquê e a ordem dos passos, as exceções e os cuidados que o iniciante esquece; evite pergunta de definição que se resolve pelo bom senso.
@@ -154,6 +162,8 @@ export function generatedPrompt(p: { banca: string; cargo: string; subject: stri
   const ce = /certo/i.test(p.format);
   const juris = (p.juris ?? []).slice(0, GENERATED_JURIS_MAX);
   const kind = themeKind(p);
+  const style = bancaStyle(p.banca);
+  const combine = combineTarget(p.n, p.law.length, kind === 'lei');
   const examples = (p.examples ?? []).slice(0, GENERATED_EXAMPLES);
   return `Você é professor especialista em concursos e elabora questões inéditas no estilo da banca ${p.banca || 'do concurso'}${p.cargo ? `, para o cargo ${p.cargo}` : ''}.
 ${roleContext(p.cargo, p.duties, p.otherRoles)}
@@ -177,6 +187,7 @@ Regras:
 - Enunciado autossuficiente: o candidato não vê a apostila nem os trechos de lei que você recebeu. Nunca escreva "segundo a apostila", "conforme o trecho" ou "de acordo com o texto fornecido"; cite a lei pelo nome, como a banca faz.${ce ? '' : '\n- Comando negativo ("INCORRETA", "EXCETO") em no máximo uma questão do lote, com a palavra em maiúsculas.'}
 Como chegar à dificuldade média a difícil:
 ${RECIPES[kind]}
+${styleBlock(style, ce, combine)}
 - Alternativas de tamanho parecido; a correta não pode ser a mais longa nem a mais detalhada.
 - Variedade: antes de escrever, liste os pontos cobráveis das fontes (cada parágrafo, inciso, prazo, exceção, conceito, legitimado, consequência) e dê a cada questão do lote um ponto diferente, ainda não cobrado pelas questões já criadas. Duas questões nunca têm a mesma resposta certa. Se os pontos mais conhecidos já foram cobrados, vá aos menos óbvios em vez de repeti-los.
 - Varie também a forma: personagens, fatos, começo do enunciado e comando diferentes entre as questões e diferentes das já criadas. Os fatos do caso concreto têm de importar para a resposta; caso que é só moldura (some e a questão continua igual) vira pergunta direta.
@@ -188,6 +199,11 @@ ${RECIPES[kind]}
 // que a correta é bem mais longa que as outras (40% acima da média e 15 caracteres acima da maior).
 export const LONG_CORRECT_RATIO = 1.4;
 const crossRef = /\b(todas|nenhuma) (as|das) (anteriores|alternativas|acima)|\balternativas? [a-e]\b|\b[a-e] e [a-e]\b/i;
+// Alternativas que continuam o comando com ponto e vírgula (molde da FGV): depois de embaralhar, só a última fecha com ponto.
+export function fixListPunctuation(alts: string[]) {
+  if (alts.filter((t) => /;\s*$/.test(t)).length < alts.length - 1) return alts;
+  return alts.map((t, i) => t.replace(/[;.]\s*$/, '') + (i === alts.length - 1 ? '.' : ';'));
+}
 type GenQ = z.infer<typeof GeneratedQuestions>['questoes'][number];
 export function arrangeBatch(qs: GenQ[], rand: () => number = Math.random): GenQ[] {
   const letters = ['A', 'B', 'C', 'D', 'E'];
@@ -204,12 +220,12 @@ export function arrangeBatch(qs: GenQ[], rand: () => number = Math.random): GenQ
     const letter = letters[slot++ % 5]!;
     const rest = others.map((t) => ({ t, k: rand() })).sort((a, b) => a.k - b.k).map((x) => x.t);
     rest.splice(letter.charCodeAt(0) - 65, 0, alts[right]!);
-    return [{ ...q, alternativas: rest, gabarito: letter }];
+    return [{ ...q, alternativas: fixListPunctuation(rest), gabarito: letter }];
   });
 }
 
 // Questão no formato público das questões reais, mais a marca do tema para reaproveitar.
-export function toPublic(q: z.infer<typeof GeneratedQuestions>['questoes'][number], p: { qid: string; format: string; materia: string; assunto: string; theme: string; year: number; sources?: number; juris?: number }) {
+export function toPublic(q: Omit<GenQ, 'dispositivos'> & { dispositivos?: string[] }, p: { qid: string; format: string; materia: string; assunto: string; theme: string; year: number; sources?: number; juris?: number; style?: BancaStyle }) {
   const ce = /certo/i.test(p.format) || !q.alternativas.length;
   const alternativas = ce ? [{ letra: 'C', texto: 'Certo', imagens: [] as string[] }, { letra: 'E', texto: 'Errado', imagens: [] as string[] }]
     : q.alternativas.slice(0, 5).map((t, i) => ({ letra: String.fromCharCode(65 + i), texto: marksToHtml(t.replace(/^\s*[A-Ea-e]\s*[).:-]\s*/, '')), imagens: [] as string[] }));
@@ -227,6 +243,8 @@ export function toPublic(q: z.infer<typeof GeneratedQuestions>['questoes'][numbe
       ia_fontes: p.sources ?? 0,
       // Quantas súmulas e teses a IA recebeu: questão feita com jurisprudência só é reaproveitada por quem também a recebe.
       ia_juris: p.juris ?? 0,
+      // Molde da banca e dispositivos que a IA diz ter usado: mede quantas questões combinam mais de um.
+      ia_estilo: p.style ?? 'geral', ia_dispositivos: (q.dispositivos ?? []).slice(0, 6),
     },
     gabarito,
   };
