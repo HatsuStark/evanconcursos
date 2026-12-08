@@ -32,7 +32,9 @@ import { bancaStyle, combineTarget, styleBlock, styleKind, type BancaStyle } fro
 // qgen-v7: molde da banca também fora de lei (Português, Matemática e Raciocínio, Informática). Em Português no molde
 // da VUNESP, FCC e CEBRASPE, o lote traz um texto original ("texto") e todas as questões são sobre ele; a questão que
 // cita trecho que não está no texto sai (quotesInText).
-export const GENERATED_PROMPT_VERSION = 'qgen-v7';
+// qgen-v8: em Português no molde da VUNESP, FCC e CEBRASPE, cada questão traz o próprio trecho curto (2 a 5 frases) no
+// enunciado, no lugar do texto-base compartilhado da v7; a alternativa que cita passagem fora do trecho derruba a questão.
+export const GENERATED_PROMPT_VERSION = 'qgen-v8';
 export const GENERATED_BANCA = 'Inédita (IA)';
 export const GENERATED_MAX = 5;
 
@@ -51,7 +53,6 @@ export function generatedRoom(o: { missing: number; sessionQids: string[]; apiDr
 }
 
 export const GeneratedQuestions = z.object({
-  texto: z.string().describe('Texto-base original, só quando as regras pedirem; senão, vazio.'),
   questoes: z.array(z.object({
     // Primeiro campo de propósito: a IA planeja a regra e as trocas antes de escrever o enunciado e as alternativas.
     fundamento: z.string().describe('Escreva antes do enunciado. O que decide a resposta (dispositivo de lei, regra, procedimento ou a conta) e o detalhe que os distratores trocam, em até 40 palavras.'),
@@ -254,7 +255,7 @@ export function arrangeBatch(qs: GenQ[], rand: () => number = Math.random): GenQ
 }
 
 // Questão no formato público das questões reais, mais a marca do tema para reaproveitar.
-export function toPublic(q: Omit<GenQ, 'dispositivos'> & { dispositivos?: string[] }, p: { qid: string; format: string; materia: string; assunto: string; theme: string; year: number; sources?: number; juris?: number; style?: BancaStyle; texto?: string }) {
+export function toPublic(q: Omit<GenQ, 'dispositivos'> & { dispositivos?: string[] }, p: { qid: string; format: string; materia: string; assunto: string; theme: string; year: number; sources?: number; juris?: number; style?: BancaStyle }) {
   const ce = /certo/i.test(p.format) || !q.alternativas.length;
   const alternativas = ce ? [{ letra: 'C', texto: 'Certo', imagens: [] as string[] }, { letra: 'E', texto: 'Errado', imagens: [] as string[] }]
     : q.alternativas.slice(0, 5).map((t, i) => ({ letra: String.fromCharCode(65 + i), texto: marksToHtml(t.replace(/^\s*[A-Ea-e]\s*[).:-]\s*/, '')), imagens: [] as string[] }));
@@ -266,8 +267,7 @@ export function toPublic(q: Omit<GenQ, 'dispositivos'> & { dispositivos?: string
     payload: {
       // O formato das questões do banco é HTML: texto escapado, e o trecho marcado em negrito.
       qid: p.qid, enunciado: aiHtml(q.enunciado.trim()), tipo: ce ? 'certo e errado' : 'multipla escolha', dificuldade: '4', alternativas,
-      // Texto-base do lote (Português no molde da banca), em parágrafos.
-      textos: p.texto?.trim() ? [p.texto.trim().split(/\n\s*\n/).map((t) => `<p>${marksToHtml(t.trim())}</p>`).join('')] : [] as string[], anexos: [] as string[], prova: { banca: GENERATED_BANCA, ano: p.year, orgao: '', cargo: '' },
+      textos: [] as string[], anexos: [] as string[], prova: { banca: GENERATED_BANCA, ano: p.year, orgao: '', cargo: '' },
       materia: p.materia, assunto: p.assunto, ia_tema: p.theme, ia_versao: GENERATED_PROMPT_VERSION,
       // Quantos artigos oficiais a IA recebeu: tema que cita artigos só reaproveita questões feitas com o texto da lei.
       ia_fontes: p.sources ?? 0,

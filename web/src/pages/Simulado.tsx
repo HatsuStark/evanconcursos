@@ -4,6 +4,8 @@ import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { goalTone, scoreGoal } from '../../../shared/domain/adaptive.ts';
 import { CommentsPanel } from '../components/CommentsPanel.tsx';
+import { QuestionReport } from '../components/QuestionReport.tsx';
+import { useCommentsCount } from '../lib/comments.ts';
 import { ErrorReasonPicker } from '../components/ErrorReason.tsx';
 import { ExplanationView } from '../components/QuestionsPanel.tsx';
 import { QuestionBody } from '../components/QuestionBody.tsx';
@@ -136,7 +138,8 @@ function SimuladoResult({ d }: { d: SimuladoData }) {
                   <QuestionBody q={x.question} number={i + 1} chosen={ch || null} struck={[]} gabarito={x.gabarito} locked onSelect={() => {}} onStrike={() => {}} />
                   {!!ch && !ok && <ErrorReasonPicker qid={x.qid} />}
                   <ExplanationView ex={ex[x.qid] ?? null} busy={busy === x.qid} onExplain={async () => { setBusy(x.qid); try { const r2 = await explainQuestion(null, x.qid); setEx((s) => ({ ...s, [x.qid]: r2.explanation })); } finally { setBusy(''); } }} />
-                  <h3 style={{ margin: 0, fontSize: 15 }}>Comentários</h3>
+                  <div><QuestionReport qid={x.qid} answered /></div>
+                  <h3 style={{ margin: 0, fontSize: 15 }}>Comentários <CommentCount qid={x.qid} /></h3>
                   <CommentsPanel qid={x.qid} />
                 </div>
               )}
@@ -147,4 +150,9 @@ function SimuladoResult({ d }: { d: SimuladoData }) {
       <p className="faint small"><Timer size={12} /> Tempo total: {clock(r.seconds)}.</p>
     </Shell>
   );
+}
+
+function CommentCount({ qid }: { qid: string }) {
+  const n = useCommentsCount(qid).data ?? 0;
+  return n > 0 ? <span className="tab-count">{n}</span> : null;
 }

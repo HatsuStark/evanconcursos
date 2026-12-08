@@ -4,9 +4,18 @@ import { supabase } from './supabase.ts';
 
 export type FeedbackStatus = 'novo' | 'resolvido' | 'descartado';
 export interface FeedbackItem {
-  id: string; email: string | null; kind: 'bug' | 'sugestao' | 'outro'; message: string; page: string | null; user_agent: string | null;
+  id: string; email: string | null; kind: 'bug' | 'sugestao' | 'outro' | 'questao'; message: string; page: string | null; user_agent: string | null;
   emailed: boolean; status: FeedbackStatus; admin_note: string | null; created_at: string; resolved_at: string | null;
+  qid: string | null; reason: QuestionReportReason | null; answered: boolean | null;
 }
+
+// Erro numa questão, relatado antes ou depois de responder.
+export type QuestionReportReason = 'gabarito' | 'enunciado' | 'alternativas' | 'desatualizada' | 'fora_tema' | 'exibicao' | 'outro';
+export const REPORT_REASONS: { key: QuestionReportReason; label: string; afterOnly?: true }[] = [
+  { key: 'enunciado', label: 'Erro no enunciado' }, { key: 'alternativas', label: 'Alternativas com problema' },
+  { key: 'exibicao', label: 'Texto, imagem ou formatação com problema' }, { key: 'fora_tema', label: 'Fora do tema da aula' },
+  { key: 'desatualizada', label: 'Desatualizada (a lei mudou)' }, { key: 'gabarito', label: 'Gabarito errado', afterOnly: true }, { key: 'outro', label: 'Outro' },
+];
 
 async function invoke<T>(body: Record<string, unknown>): Promise<T> {
   const { data, error } = await supabase.functions.invoke('feedback', { body });
@@ -20,6 +29,9 @@ async function invoke<T>(body: Record<string, unknown>): Promise<T> {
 
 export const sendFeedback = (kind: FeedbackItem['kind'], message: string) =>
   invoke<{ ok: true }>({ kind, message, page: location.pathname + location.search, userAgent: navigator.userAgent });
+
+export const sendQuestionReport = (qid: string, reason: QuestionReportReason, message: string, answered: boolean) =>
+  invoke<{ ok: true }>({ kind: 'questao', qid, reason, message, answered, page: location.pathname + location.search, userAgent: navigator.userAgent });
 
 // Quem não é admin recebe 403: a query falha sem repetir, e a tela de Conta esconde o atalho.
 export const useFeedbackList = () => useQuery({

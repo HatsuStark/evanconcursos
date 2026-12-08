@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bancaStyle, combineTarget, needsText, quotesInText, styleBlock, styleKind } from './banca-style.ts';
+import { bancaStyle, combineTarget, needsTrecho, quotesInText, styleBlock, styleKind } from './banca-style.ts';
 import { aiHtml, arrangeBatch, fixListPunctuation, generatedPrompt, generatedTheme, numValue, toPublic } from './generated.ts';
 
 describe('molde da banca nas questões da IA', () => {
@@ -57,14 +57,14 @@ describe('molde da banca fora de lei', () => {
 
 describe('molde da banca em Português, Matemática e Informática', () => {
   const base = { cargo: '', keyword: '', law: [], format: 'multipla escolha', n: 5, avoid: [] };
-  it('Português da VUNESP, FCC e CEBRASPE pede texto-base; o da FGV, frases soltas', () => {
-    expect(needsText('vunesp', 'lingua')).toBe(true);
-    expect(needsText('cebraspe', 'lingua')).toBe(true);
-    expect(needsText('fgv', 'lingua')).toBe(false);
-    expect(needsText('geral', 'lingua')).toBe(false);
-    expect(generatedPrompt({ ...base, banca: 'VUNESP', subject: 'Língua Portuguesa', title: 'Pontuação' })).toMatch(/Texto-base: escreva primeiro/);
+  it('Português da VUNESP, FCC e CEBRASPE traz trecho em cada questão; o da FGV, frases soltas', () => {
+    expect(needsTrecho('vunesp', 'lingua')).toBe(true);
+    expect(needsTrecho('cebraspe', 'lingua')).toBe(true);
+    expect(needsTrecho('fgv', 'lingua')).toBe(false);
+    expect(needsTrecho('geral', 'lingua')).toBe(false);
+    expect(generatedPrompt({ ...base, banca: 'VUNESP', subject: 'Língua Portuguesa', title: 'Pontuação' })).toMatch(/Trecho: cada questão abre com um trecho original/);
     expect(generatedPrompt({ ...base, banca: 'FGV', subject: 'Língua Portuguesa', title: 'Pontuação' })).toMatch(/Assinale a frase em que/);
-    expect(generatedPrompt({ ...base, banca: 'FGV', subject: 'Língua Portuguesa', title: 'Pontuação' })).not.toMatch(/Texto-base: escreva/);
+    expect(generatedPrompt({ ...base, banca: 'FGV', subject: 'Língua Portuguesa', title: 'Pontuação' })).not.toMatch(/Trecho: cada questão abre/);
   });
   it('Informática tem molde próprio; limpeza e primeiros socorros ficam sem molde', () => {
     expect(styleKind('pratica', 'Noções de Informática', 'Excel')).toBe('info');
@@ -100,9 +100,12 @@ describe('molde da banca em Português, Matemática e Informática', () => {
     expect(aiHtml('Planilha:\n\n| | A | B |\n|---|---|---|\n| 1 | 10 | Cível |\n\nNa célula C1:\n=PROCV(25; A2:B5; 2)'))
       .toBe('<p>Planilha:</p><table><tr><td></td><td>A</td><td>B</td></tr><tr><td>1</td><td>10</td><td>Cível</td></tr></table><p>Na célula C1:<br>=PROCV(25; A2:B5; 2)</p>');
   });
-  it('o texto-base vai para textos em parágrafos', () => {
-    const r = toPublic({ enunciado: 'A partir da leitura do texto, é correto afirmar que o autor', alternativas: ['um', 'dois', 'três', 'quatro', 'cinco'], gabarito: 'A', fundamento: '' },
-      { qid: 'ia-1', format: 'multipla escolha', materia: 'Língua Portuguesa', assunto: 'Interpretação', theme: 't', year: 2026, texto: 'Primeiro parágrafo.\n\nSegundo <parágrafo>.' })!;
-    expect(r.payload.textos).toEqual(['<p>Primeiro parágrafo.</p><p>Segundo &lt;parágrafo&gt;.</p>']);
+  it('trecho fica no enunciado (sem texto associado), e alternativa que cita passagem fora dele é pega', () => {
+    const enunciado = 'Bem, uma pessoa assim pode ser admirável, mas não penso que a palavra seja a mais adequada.\n\nNo trecho, a vírgula depois de “admirável” é empregada para';
+    const r = toPublic({ enunciado, alternativas: ['um', 'dois', 'três', 'quatro', 'cinco'], gabarito: 'A', fundamento: '' }, { qid: 'ia-1', format: 'multipla escolha', materia: 'Língua Portuguesa', assunto: 'Pontuação', theme: 't', year: 2026 })!;
+    expect(r.payload.textos).toEqual([]);
+    expect(r.payload.enunciado.startsWith('<p>Bem, uma pessoa')).toBe(true);
+    expect(quotesInText({ enunciado: '', alternativas: ['separar “mas não penso que a palavra” por ser adversativa.'] }, enunciado)).toBe(true);
+    expect(quotesInText({ enunciado: '', alternativas: ['isolar “os navegantes portugueses de outrora” como aposto.'] }, enunciado)).toBe(false);
   });
 });

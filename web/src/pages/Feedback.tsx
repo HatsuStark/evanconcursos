@@ -1,10 +1,10 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { Bug, Check, Lightbulb, MessageSquareText, RotateCcw, Trash2 } from 'lucide-react';
+import { Bug, Check, Flag, Lightbulb, MessageSquareText, RotateCcw, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { Shell } from '../components/Shell.tsx';
-import { updateFeedback, useFeedbackList, type FeedbackItem, type FeedbackStatus } from '../lib/feedback.ts';
+import { REPORT_REASONS, updateFeedback, useFeedbackList, type FeedbackItem, type FeedbackStatus } from '../lib/feedback.ts';
 
-const KIND = { bug: { label: 'Bug', icon: Bug, badge: 'orange' }, sugestao: { label: 'Sugestão', icon: Lightbulb, badge: 'cyan' }, outro: { label: 'Outro', icon: MessageSquareText, badge: 'violet' } } as const;
+const KIND = { bug: { label: 'Bug', icon: Bug, badge: 'orange' }, sugestao: { label: 'Sugestão', icon: Lightbulb, badge: 'cyan' }, outro: { label: 'Outro', icon: MessageSquareText, badge: 'violet' }, questao: { label: 'Erro na questão', icon: Flag, badge: 'orange' } } as const;
 const FILTERS: { key: FeedbackStatus | 'todos'; label: string }[] = [
   { key: 'novo', label: 'Novos' }, { key: 'resolvido', label: 'Resolvidos' }, { key: 'descartado', label: 'Descartados' }, { key: 'todos', label: 'Todos' },
 ];
@@ -17,7 +17,7 @@ export function FeedbackPage() {
   const items = (list.data ?? []).filter((f) => filter === 'todos' || f.status === filter);
   const count = (s: FeedbackStatus) => (list.data ?? []).filter((f) => f.status === s).length;
   return (
-    <Shell title="Relatos" subtitle="Bugs e sugestões enviados pelo balão">
+    <Shell title="Relatos" subtitle="Bugs e sugestões do balão e erros relatados nas questões">
       {list.isError ? <p className="error">{(list.error as Error).message}</p> : !list.data ? <div className="spinner" /> : (
         <div className="grid" style={{ gap: 14 }}>
           <div className="tabs" role="tablist">
@@ -54,6 +54,11 @@ function FeedbackCard({ f }: { f: FeedbackItem }) {
         <span className="muted small">{f.email ?? '—'} · {when(f.created_at)}</span>
         {!f.emailed && <span className="faint small">(sem e-mail)</span>}
       </div>
+      {f.kind === 'questao' && (
+        <p className="small" style={{ margin: 0, overflowWrap: 'anywhere' }}>
+          <b>{REPORT_REASONS.find((r) => r.key === f.reason)?.label ?? f.reason}</b> · {f.answered ? 'depois de responder' : 'antes de responder'} · questão <code>{f.qid}</code>
+        </p>
+      )}
       <p style={{ margin: 0, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', lineHeight: 1.5 }}>{f.message}</p>
       <p className="faint small" style={{ margin: 0, overflowWrap: 'anywhere' }}>
         {f.page && <>Página: <a href={f.page}>{f.page}</a> · </>}{f.user_agent}

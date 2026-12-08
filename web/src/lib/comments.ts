@@ -15,6 +15,13 @@ export const useComments = (qid: string) => useQuery({
   queryFn: () => rpc<{ nickname: string | null; comments: Comment[] }>('comments_list', { p_qid: qid }),
 });
 
+// Quantos comentários a questão tem (o número aparece na aba também antes de responder).
+export const useCommentsCount = (qid: string) => useQuery({
+  queryKey: ['comments-count', qid],
+  queryFn: () => rpc<number>('comments_count', { p_qid: qid }),
+  staleTime: 60_000,
+});
+
 export const setNickname = (nickname: string) => rpc('comment_set_nickname', { p_nickname: nickname });
 export const addComment = (qid: string, body: string) => rpc('comment_add', { p_qid: qid, p_body: body });
 export const editComment = (id: string, body: string) => rpc('comment_edit', { p_id: id, p_body: body });

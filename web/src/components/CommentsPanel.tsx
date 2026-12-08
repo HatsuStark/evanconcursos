@@ -15,7 +15,7 @@ export function CommentsPanel({ qid }: { qid: string }) {
 
   async function act(fn: () => Promise<unknown>, done?: () => void) {
     setBusy(true); setError('');
-    try { await fn(); done?.(); await qc.invalidateQueries({ queryKey: ['comments', qid] }); }
+    try { await fn(); done?.(); await Promise.all([qc.invalidateQueries({ queryKey: ['comments', qid] }), qc.invalidateQueries({ queryKey: ['comments-count', qid] })]); }
     catch (e) { setError((e as Error).message); }
     finally { setBusy(false); }
   }

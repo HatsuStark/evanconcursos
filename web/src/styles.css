@@ -400,6 +400,7 @@ a.task-title:hover { color: var(--cyan); }
 .tabs { display: flex; gap: 6px; flex-wrap: wrap; margin: 26px 0 16px; padding: 5px; border-radius: 16px; background: var(--well); border: 1px solid var(--line); }
 .tab { display: inline-flex; align-items: center; gap: 7px; border: 0; background: none; color: var(--muted); padding: 9px 14px; border-radius: 12px; cursor: pointer; font-weight: 600; font-size: 14px; }
 .tab.on { background: var(--surface-3); color: var(--text); box-shadow: var(--glow-violet); }
+.tab-count { display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px; background: color-mix(in srgb, var(--cyan) 18%, transparent); color: var(--text); font-size: 12px; font-weight: 700; }
 /* Abas do modo estudo flutuando sobre a leitura: presas no topo, somem paradas (Study.tsx, useAutoHide). */
 .tabs-float { position: sticky; top: 8px; z-index: 6; margin: 26px 0 16px; transition: transform .25s ease, opacity .25s ease; }
 .tabs-float .tabs { margin: 0; background: color-mix(in srgb, var(--bg) 82%, transparent); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); box-shadow: 0 6px 20px rgb(0 0 0 / .25); }

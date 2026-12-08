@@ -57,11 +57,13 @@ const STYLES: Record<Exclude<BancaStyle, 'geral'>, { multipla: string; certo?: s
 };
 
 // Fora de lei (medido nas mesmas provas: Português 7,2 mil, Matemática e Raciocínio 3,5 mil, Informática 3,5 mil).
-// Português: VUNESP, FCC e CEBRASPE fazem 85% a 97% das questões sobre um texto longo (1.700 a 2.500 caracteres), e o lote
-// da IA passa a ter um texto original compartilhado (`texto`); a FGV usa só 28% de texto e prefere frases soltas.
+// Português: VUNESP, FCC e CEBRASPE fazem 85% a 97% das questões sobre um texto longo (1.700 a 2.500 caracteres). A v7 dava
+// ao lote um texto original compartilhado; a v8 troca por um trecho curto dentro de cada questão (pedido do produto: mais
+// dinâmico para responder, sem ler um texto longo antes), mantendo os comandos e os tipos de análise de cada banca. A FGV
+// usa só 28% de texto e prefere frases soltas.
 // Informática fica separada da receita prática (limpeza, primeiros socorros), que não tem molde de banca.
 export type StyleKind = 'lei' | 'lingua' | 'calculo' | 'info' | 'pratica';
-const OTHER: Record<Exclude<BancaStyle, 'geral'>, Partial<Record<'lingua' | 'calculo' | 'info', { multipla: string; certo?: string; texto?: true }>>> = {
+const OTHER: Record<Exclude<BancaStyle, 'geral'>, Partial<Record<'lingua' | 'calculo' | 'info', { multipla: string; certo?: string; trecho?: true }>>> = {
   fgv: {
     lingua: { multipla: `- Questões sem texto-base, sobre frases curtas: "Assinale a frase em que …", "Todas as frases a seguir … Assinale a frase em que …", com cada alternativa sendo uma frase completa (às vezes de autor conhecido, de domínio público, ou escrita por você) e, quando pedir, a análise depois de uma barra ("… / Modo.").
 - Também cobra argumentação e semântica: falácias num argumento entre aspas, tipos de definição, valores semânticos de preposições e conectivos, reescrita que mantém ou altera o sentido.` },
@@ -72,7 +74,7 @@ const OTHER: Record<Exclude<BancaStyle, 'geral'>, Partial<Record<'lingua' | 'cal
 - Alternativas curtas, só o termo técnico (ferramenta, comando, protocolo, recurso), terminando com ponto e vírgula (a última com ponto); os distratores são termos vizinhos do mesmo ecossistema (kubectl × kubelet × kube-scheduler).` },
   },
   vunesp: {
-    lingua: { texto: true, multipla: `- Quase todas as questões sobre o texto-base: "A partir da leitura do texto, é correto afirmar que o autor", "De acordo com o texto, …", e as de gramática citam o trecho entre aspas com o parágrafo: "Em “… pode ser admirável, mas …” (1º parágrafo), a vírgula é opcional.".
+    lingua: { trecho: true, multipla: `- Cada questão traz o próprio trecho e cobra a leitura ou a gramática dele: "A partir da leitura do trecho, é correto afirmar que o autor", "No trecho, …", e as de gramática apontam a passagem entre aspas: "Em “… pode ser admirável, mas …”, a vírgula é opcional.".
 - Uma questão do lote pode ser de frase isolada com lacunas "_____" e o comando "Assinale a alternativa que, correta e respectivamente, completa as lacunas da frase, segundo a norma-padrão", alternativas "a ... à ... à".
 - Alternativas são frases completas, com ponto final.` },
     calculo: { multipla: `- Problema de situação do dia a dia (comerciante, servidor, gari, compras, escala de trabalho) em 2 a 4 frases, que exige dois ou três passos (porcentagem sobre porcentagem, regra de três, proporção, área).
@@ -81,15 +83,15 @@ const OTHER: Record<Exclude<BancaStyle, 'geral'>, Partial<Record<'lingua' | 'cal
 - Comando "Assinale a alternativa que contém a fórmula que …", "Essa funcionalidade é encontrada na opção:", "é correto afirmar que"; alternativas com o nome exato da opção, menu, atalho ou fórmula (=SOMARPRODUTO(B2:B5;C2:C5)).` },
   },
   fcc: {
-    lingua: { texto: true, multipla: `- Questões sobre o texto-base, com o trecho citado e o parágrafo entre parênteses: "O termo sublinhado acima pode ser substituído, sem prejuízo para o sentido do texto, por:" (alternativas de uma palavra), "Os pronomes destacados referem-se, respectivamente, a" (alternativas “serviço” e “Capeta”.), "O verbo destacado deve sua flexão ao termo destacado em:" (alternativas são trechos do texto).
+    lingua: { trecho: true, multipla: `- Cada questão traz o próprio trecho, com a palavra ou a expressão analisada entre **duplo asterisco**: "O termo destacado pode ser substituído, sem prejuízo para o sentido do trecho, por:" (alternativas de uma palavra), "Os pronomes destacados referem-se, respectivamente, a" (alternativas “serviço” e “Capeta”.), "O verbo destacado deve sua flexão ao termo destacado em:" (alternativas são passagens do trecho).
 - Comandos curtos e alternativas curtas (uma palavra a uma linha).` },
     calculo: { multipla: `- Raciocínio lógico com personagens: ordenação ("Rafael é mais velho do que Verônica, Jairo …. A lista ordenada, do mais jovem ao mais velho, é:"), associação (três pessoas, seis escolhas, pistas) e problema de 1º grau com números redondos.
 - Alternativas são as listas ou as afirmações completas ("Pedro escolheu Menta."); a resposta sai das pistas, sem conta longa.` },
   },
   cebraspe: {
-    lingua: { texto: true, multipla: `- Questões sobre o texto-base, cada uma citando a passagem e onde ela está (primeiro período do quarto parágrafo).`,
-      certo: `- Itens sobre o texto-base, como no CEBRASPE: o comando "Julgue o item a seguir, relativo aos aspectos linguísticos do texto." ou "Julgue o item seguinte, a respeito das ideias do texto." e uma afirmação que cita a passagem e o lugar dela ("Na estrutura “tenham sido desenvolvidos” (primeiro período do quarto parágrafo), …").
-- Tipos: reescrita ou supressão "sem prejuízo da correção gramatical (e dos sentidos) do texto", justificativa de concordância ou de vírgula, referente, inferência ("Depreende-se da leitura do texto que …").` },
+    lingua: { trecho: true, multipla: `- Cada questão traz o próprio trecho e aponta a passagem analisada entre aspas.`,
+      certo: `- Itens sobre um trecho, como no CEBRASPE: o trecho, o comando "Julgue o item a seguir, relativo aos aspectos linguísticos do trecho." ou "Julgue o item seguinte, a respeito das ideias do trecho." e uma afirmação que aponta a passagem ("Na estrutura “tenham sido desenvolvidos”, …").
+- Tipos: reescrita ou supressão "sem prejuízo da correção gramatical (e dos sentidos) do trecho", justificativa de concordância ou de vírgula, referente, inferência ("Depreende-se do trecho que …").` },
     calculo: { multipla: `- Situação com dados (uma amostra, uma tabela em texto, uma proposição) seguida de "Nessa situação, …".`,
       certo: `- Uma situação hipotética com dados (valores de uma amostra, quartis, uma proposição simbólica) e itens a julgar: "Com base na situação hipotética precedente, julgue o item que se segue." e a afirmação ("A moda dos valores da amostra é igual a R$ 47 mil.").
 - Em lógica, a tradução simbólica de uma frase com quantificadores ou conectivos, ou a equivalência e a negação.` },
@@ -98,8 +100,8 @@ const OTHER: Record<Exclude<BancaStyle, 'geral'>, Partial<Record<'lingua' | 'cal
   },
 };
 
-// Português no molde da banca que cobra sobre texto: o lote ganha um texto original compartilhado.
-export const needsText = (style: BancaStyle, kind: StyleKind) => kind === 'lingua' && style !== 'geral' && !!OTHER[style].lingua?.texto;
+// Português no molde da banca que cobra sobre texto: cada questão traz o próprio trecho.
+export const needsTrecho = (style: BancaStyle, kind: StyleKind) => kind === 'lingua' && style !== 'geral' && !!OTHER[style].lingua?.trecho;
 
 // Bloco do prompt com o molde da banca e a exigência de combinar dispositivos. `combine`: quantas questões do lote juntam
 // dois dispositivos (0 quando o tema não tem dois dispositivos para juntar).
@@ -110,7 +112,8 @@ export function styleBlock(style: BancaStyle, ce: boolean, combine: number, kind
   if (kind !== 'lei') {
     const o = OTHER[style][kind];
     if (!o) return '';
-    return `Como a banca cobra (siga este molde; onde ele diferir da receita acima, vale o molde):\n${ce && o.certo ? o.certo : o.multipla}${needsText(style, kind) ? `\n- Texto-base: escreva primeiro, em "texto", um texto original seu (crônica, artigo de opinião ou reportagem), de 1.500 a 2.200 caracteres, em 4 a 6 parágrafos separados por linha em branco, com material para todas as questões do lote: construções que a banca analisa no tema, vocabulário menos comum, referentes e ideias para inferir. Todas as questões são sobre ele, e cada uma cita entre aspas o trecho que analisa e o parágrafo ("(2º parágrafo)"); o trecho citado tem de estar no texto, palavra por palavra.` : ''}`;
+    return `Como a banca cobra (siga este molde; onde ele diferir da receita acima, vale o molde):\n${ce && o.certo ? o.certo : o.multipla}${needsTrecho(style, kind) ? `
+- Trecho: cada questão abre com um trecho original seu (crônica, artigo de opinião ou reportagem), de 2 a 5 frases (300 a 600 caracteres), em parágrafo próprio, antes do comando; trechos diferentes entre as questões do lote, com a construção que a questão analisa. Toda passagem citada no comando ou nas alternativas tem de estar no trecho, palavra por palavra. Não fale em "texto" nem em parágrafos: a questão se responde só com o trecho.` : ''}`;
   }
   const s = STYLES[style];
   return [
@@ -123,7 +126,8 @@ export function styleBlock(style: BancaStyle, ce: boolean, combine: number, kind
 export const styleKind = (kind: 'lei' | 'pratica' | 'lingua' | 'calculo', subject: string, title: string): StyleKind =>
   kind === 'pratica' && /\b(informatica|tecnologia da informacao|computacao|sistemas operacionais|banco de dados|redes de computadores|planilha|excel|word|windows)\b/.test(normalizeText(`${subject} ${title}`)) ? 'info' : kind;
 
-// Os trechos citados entre aspas pelas questões estão no texto-base? A questão que cita trecho que não está nele sai.
+// As passagens citadas entre aspas estão no trecho? Em Português com trecho, as alternativas são conferidas contra o
+// enunciado (onde o trecho está), e a questão que cita passagem que não está nele sai.
 export function quotesInText(q: { enunciado: string; alternativas: string[] }, texto: string) {
   const t = normalizeText(texto);
   // Cada par de aspas é consumido inteiro, também o curto ("contudo"): pedir tamanho mínimo na regex fazia ela recomeçar na

@@ -14,6 +14,8 @@ import { mayHaveMnemonic } from '../../../shared/qbank/mnemonic.ts';
 import { ArticleChips } from './ArticlePeek.tsx';
 import { CommentsPanel } from './CommentsPanel.tsx';
 import { ErrorReasonPicker } from './ErrorReason.tsx';
+import { QuestionReport } from './QuestionReport.tsx';
+import { useCommentsCount } from '../lib/comments.ts';
 import { QuestionBody } from './QuestionBody.tsx';
 
 // De onde vêm as questões: tarefa do cronograma, busca livre, uma questão pelo ID, revisão do caderno de erros ou uma
@@ -275,6 +277,7 @@ function QuestionCard({ q, number, st, source, single, isLast, onPatch, onPrev, 
   // Aba Mnemônico só quando faz sentido: já existe, ou a questão tem cara de conteúdo memorizável (regra
   // gratuita). Se a IA avaliar que não cabe, some (e fica descartada para todos).
   const showMnemo = st.mnemonic !== null && mayHaveMnemonic(q);
+  const commentCount = useCommentsCount(q.qid).data ?? 0;
   const tab: Tab = st.tab === 'mnemonico' && !showMnemo ? 'explicacao' : st.tab ?? 'anotacoes';
   return (
       <article className="glass q-card">
@@ -310,12 +313,13 @@ function QuestionCard({ q, number, st, source, single, isLast, onPatch, onPrev, 
         )}
 
         {st.result && !st.result.correct && <ErrorReasonPicker qid={q.qid} />}
+        <div><QuestionReport key={q.qid} qid={q.qid} answered={!!st.result} /></div>
 
         <div className="q-tabs" role="tablist">
           <button role="tab" aria-selected={tab === 'explicacao'} className={'tab' + (tab === 'explicacao' ? ' on' : '')} disabled={!st.result} title={st.result ? '' : 'Responda primeiro'} onClick={() => patch({ tab: 'explicacao' })}><Lightbulb size={15} /> Explicação</button>
           {showMnemo && <button role="tab" aria-selected={tab === 'mnemonico'} className={'tab' + (tab === 'mnemonico' ? ' on' : '')} disabled={!st.result} title={st.result ? '' : 'Responda primeiro'} onClick={() => patch({ tab: 'mnemonico' })}><Brain size={15} /> Mnemônico</button>}
           <button role="tab" aria-selected={tab === 'anotacoes'} className={'tab' + (tab === 'anotacoes' ? ' on' : '')} onClick={() => patch({ tab: 'anotacoes' })}><NotebookPen size={15} /> Anotações</button>
-          <button role="tab" aria-selected={tab === 'comentarios'} className={'tab' + (tab === 'comentarios' ? ' on' : '')} disabled={!st.result} title={st.result ? '' : 'Responda primeiro'} onClick={() => patch({ tab: 'comentarios' })}><MessageCircle size={15} /> Comentários</button>
+          <button role="tab" aria-selected={tab === 'comentarios'} className={'tab' + (tab === 'comentarios' ? ' on' : '')} disabled={!st.result} title={st.result ? '' : 'Responda primeiro'} onClick={() => patch({ tab: 'comentarios' })}><MessageCircle size={15} /> Comentários{commentCount > 0 && <span className="tab-count">{commentCount}</span>}</button>
         </div>
 
         {tab === 'explicacao' && st.result && <ExplanationView ex={st.explanation} busy={busy === 'explain'} onExplain={explain} />}

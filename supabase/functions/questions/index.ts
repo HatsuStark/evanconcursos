@@ -7,8 +7,8 @@
 //   {action:'hint', qid, level, taskId?}  → dicas em graus até `level` (cache por questão); registra o grau usado
 // A chave da Quest API e o gabarito ficam só no servidor. taskId é opcional fora do cronograma.
 import { generateJson, type GeminiUsage } from '../../../shared/ai/gemini.ts';
-import { bancaStyle, quotesInText, type BancaStyle } from '../../../shared/qbank/banca-style.ts';
-import { arrangeBatch, generatedRoom, GENERATED_EXAMPLES, GENERATED_MAX, GENERATED_PROMPT_VERSION, GeneratedQuestions, generatedJsonSchema, generatedPrompt, generatedTheme, guideDigest, toPublic, citesUnknownPrecedent, answerText, coveredLine, dropRepeated, GENERATED_JURIS_MAX, type GenJuris } from '../../../shared/qbank/generated.ts';
+import { bancaStyle, needsTrecho, quotesInText, styleKind, type BancaStyle } from '../../../shared/qbank/banca-style.ts';
+import { themeKind, arrangeBatch, generatedRoom, GENERATED_EXAMPLES, GENERATED_MAX, GENERATED_PROMPT_VERSION, GeneratedQuestions, generatedJsonSchema, generatedPrompt, generatedTheme, guideDigest, toPublic, citesUnknownPrecedent, answerText, coveredLine, dropRepeated, GENERATED_JURIS_MAX, type GenJuris } from '../../../shared/qbank/generated.ts';
 import { guideCacheKey, roleSpecific } from '../../../shared/ai/guide.ts';
 import { missingMark } from '../../../shared/ai/marks.ts';
 import { loadLawSources } from '../_shared/law.ts';
@@ -510,10 +510,10 @@ Deno.serve(async (req) => {
             law, format, n: k, avoid: all.slice(-30).map((q) => coveredLine(q.enunciado, alts(q), madeKeys.get(q.qid) ?? '')), examples,
             juris, guide: guide ? guideDigest(guide.content) : '', duties: String(nt?.role_duties ?? ''), otherRoles: ((nt?.structure as { otherRoles?: string[] } | null)?.otherRoles ?? []).map(String) }) }] });
         u.inputTokens += r.usage.inputTokens; u.outputTokens += r.usage.outputTokens; u.thinkingTokens += r.usage.thinkingTokens;
-        // Português no molde da banca: o lote vem com um texto-base, e a questão que cita trecho que não está nele sai.
-        const texto = r.data.texto?.trim() ?? '';
-        const rows = dropRepeated(arrangeBatch(r.data.questoes).filter((q) => !citesUnknownPrecedent(q, juris) && (!texto || quotesInText(q, texto))), all.map((q) => answerText(q.enunciado, alts(q), madeKeys.get(q.qid) ?? ''))).map((q) => toPublic(q, {
-          qid: `ia-${crypto.randomUUID()}`, format, materia: filter.materia ?? subject.name, assunto: filter.assuntos[0] ?? sess!.title, theme, year: new Date().getFullYear(), sources: law.length, juris: juris.length, style, texto,
+        // Português no molde da banca: cada questão traz o próprio trecho, e a alternativa que cita passagem fora dele derruba a questão.
+        const trecho = needsTrecho(style, styleKind(themeKind({ subject: subject.name, title: sess!.title, law }), subject.name, sess!.title));
+        const rows = dropRepeated(arrangeBatch(r.data.questoes).filter((q) => !citesUnknownPrecedent(q, juris) && (!trecho || quotesInText({ enunciado: '', alternativas: q.alternativas }, q.enunciado))), all.map((q) => answerText(q.enunciado, alts(q), madeKeys.get(q.qid) ?? ''))).map((q) => toPublic(q, {
+          qid: `ia-${crypto.randomUUID()}`, format, materia: filter.materia ?? subject.name, assunto: filter.assuntos[0] ?? sess!.title, theme, year: new Date().getFullYear(), sources: law.length, juris: juris.length, style,
         })).filter((x) => x !== null);
         if (rows.length) await admin.from('qbank_questions').insert(rows.map((x) => ({ qid: x.payload.qid, materia: x.payload.materia, assunto: x.payload.assunto, payload: x.payload, gabarito: x.gabarito })));
         return rows.map((x) => x.payload as unknown as PublicQuestion);
