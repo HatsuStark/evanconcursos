@@ -1201,3 +1201,26 @@ details.card summary { cursor: pointer; font-weight: 600; }
   .rv-start { width: 100%; justify-content: center; }
   .nav-dot { top: 6px; right: 4px; }
 }
+
+/* Acervo (tela Revisões) */
+.lib-stats { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; font-size: 14px; }
+.lib-stats > span { display: inline-flex; align-items: center; gap: 6px; }
+.lib-filters { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.lib-search { flex: 1 1 200px; max-width: 320px; padding: 7px 12px; margin-left: auto; }
+.lib-theme { display: grid; gap: 12px; }
+.lib-mns { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
+.lib-mn {
+  display: grid; gap: 4px; text-align: left; padding: 14px; border-radius: var(--radius-sm); cursor: pointer; color: var(--text);
+  background: color-mix(in srgb, var(--violet) 9%, var(--surface)); border: 1px solid color-mix(in srgb, var(--violet) 30%, transparent);
+}
+.lib-mn:hover { border-color: var(--violet); }
+.lib-mn-word { font-size: 22px; font-weight: 800; letter-spacing: .04em; color: var(--violet); display: inline-flex; align-items: center; }
+.lib-mn-exp { font-size: 14px; line-height: 1.5; white-space: pre-line; }
+.lib-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.lib-actions:empty { display: none; }
+.lib-more summary { display: flex; align-items: center; gap: 8px; cursor: pointer; list-style: none; color: var(--muted); font-weight: 600; font-size: 14px; }
+.lib-more summary::-webkit-details-marker { display: none; }
+.lib-more[open] .lesson-chevron { transform: rotate(180deg); }
+.lib-more > :not(summary) { margin-top: 10px; }
+.lib-cues { margin: 0; padding-left: 18px; display: grid; gap: 6px; font-size: 14px; }
+@media (max-width: 720px) { .lib-search { max-width: none; margin-left: 0; } }

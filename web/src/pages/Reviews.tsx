@@ -1,8 +1,9 @@
-import { BookX, ChevronDown, Headphones, Layers, Lightbulb, Play, RotateCcw } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { BookX, ChevronDown, Headphones, Layers, Library, Lightbulb, Play, RotateCcw } from 'lucide-react';
+import { Link, useSearchParams } from 'react-router-dom';
 import { wholeThemeTitle } from '../../../shared/domain/parts.ts';
 import { groupReviews, memoryStrength, strengthLabel, upcomingDays } from '../../../shared/domain/theory-reviews.ts';
 import { LEVEL_LABEL, type Level } from '../../../shared/domain/tutor.ts';
+import { ReviewLibrary } from '../components/ReviewLibrary.tsx';
 import { Shell } from '../components/Shell.tsx';
 import { fmtDate, SubjectIcon } from '../components/ui.tsx';
 import { useReviewToday } from '../lib/reviewToday.ts';
@@ -24,6 +25,8 @@ const ago = (iso: string, today: string) => {
 // revisão sempre conta; a agenda só sugere (sem "vencido" nem "atrasado").
 export function ReviewsPage() {
   const r = useReviewToday();
+  const [params, setParams] = useSearchParams();
+  const tab = params.get('aba') === 'acervo' ? 'acervo' : 'revisar';
   const subtitle = 'Tudo o que você revisa, num lugar só.';
   if (r.active.isLoading || (r.active.data && r.reviews.isLoading)) return <Shell title="Revisões" subtitle={subtitle}><div className="spinner" /></Shell>;
   if (!r.active.data) return <Shell title="Revisões" subtitle={subtitle}><div className="glass card muted">Monte um cronograma para acompanhar as revisões. <Link to="/concursos">Ir para Concursos</Link></div></Shell>;
@@ -78,7 +81,7 @@ export function ReviewsPage() {
 
   const shortcuts = [
     { to: '/questoes?aba=revisar', icon: BookX, color: 'var(--orange)', title: 'Caderno de erros', n: r.errors, unit: ['questão para refazer', 'questões para refazer'] },
-    { to: '/questoes?aba=flashcards', icon: Layers, color: 'var(--violet)', title: 'Flashcards', n: r.cards, unit: ['mnemônico para rever', 'mnemônicos para rever'] },
+    { to: '/questoes?aba=flashcards', icon: Layers, color: 'var(--violet)', title: 'Flashcards das questões', n: r.cards, unit: ['mnemônico para rever', 'mnemônicos para rever'] },
     { to: '/aprender/revisao', icon: Lightbulb, color: 'var(--cyan)', title: 'Conceitos da Aula guiada', n: r.concepts, unit: ['conceito para revisar', 'conceitos para revisar'] },
   ] as const;
 
@@ -109,6 +112,11 @@ export function ReviewsPage() {
 
   return (
     <Shell title="Revisões" subtitle={subtitle} rail={rail}>
+      <div className="tabs" role="tablist" style={{ marginTop: 0 }}>
+        <button role="tab" aria-selected={tab === 'revisar'} className={'tab' + (tab === 'revisar' ? ' on' : '')} onClick={() => setParams({})}><RotateCcw size={16} /> Revisar</button>
+        <button role="tab" aria-selected={tab === 'acervo'} className={'tab' + (tab === 'acervo' ? ' on' : '')} onClick={() => setParams({ aba: 'acervo' })}><Library size={16} /> Acervo: mnemônicos e mapas</button>
+      </div>
+      {tab === 'acervo' ? <ReviewLibrary planId={r.active.data.plan.id} subjects={subjects} /> : <>
       {hero}
 
       <div className="rv-week" aria-label="Sugestões dos próximos 7 dias">
@@ -175,6 +183,7 @@ export function ReviewsPage() {
           </details>
         ))}
       </div>
+      </>}
     </Shell>
   );
 }

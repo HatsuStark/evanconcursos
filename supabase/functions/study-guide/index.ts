@@ -5,6 +5,9 @@
 //   {action:'prepare', planId} → 202; prepara as apostilas completas das próximas sessões (ver PREPARE_*).
 //   {action:'pente', taskId} → 200 {items}; o que memorizar e as pegadinhas das sessões já estudadas da matéria (só leitura).
 //   {action:'tf', guideId} → 200 {items}; certo ou errado da revisão da semana, gerado uma vez por revisão curta.
+//   {action:'library', planId} → 200 {themes}; Acervo: mapa mental, mnemônicos e gatilhos dos temas já estudados (só leitura).
+//   {action:'library_prepare', taskIds} → 202; gera as revisões curtas que faltam no Acervo (até LIBRARY_PREPARE_MAX).
+//   {action:'more_mnemonics', guideId} → 200 {items}; mnemônicos novos do tema, gerados uma vez por apostila.
 // Reaproveita apostilas idênticas (mesmo tema, fontes e profundidade) entre sessões e estudantes.
 // Não há "gerar de novo" pelo estudante (economia de créditos): uma apostila existente é sempre reaproveitada.
 import { GeminiError, generateJson, type GeminiUsage } from '../../../shared/ai/gemini.ts';
@@ -12,6 +15,7 @@ import type { z } from 'zod';
 import { applyBoardEvidence, BOARD_SAMPLE_MAX, CASES_TAG, boardSample, Guide, guideCacheKey, GuideExtras, guideExtrasJsonSchema, GuideOutline, guideOutlineJsonSchema, GuideSections, guideSectionsJsonSchema, guideStage, mergeReviewHalves, reviewHalfJsonSchema, ReviewHalves, reviewStage, sectionGroups, textFromOutline, guidePracticeJsonSchema, GuidePractice, GuideText, guideTextJsonSchema, guideVersion, guidePrompt, mergeGuide, partialGuide, lawKeys, topicKeys, trimReview, unlistedLaws, verifyGuide, guideCitationText, type BoardQuestion, type GuideDepth } from '../../../shared/ai/guide.ts';
 import { applyCheck, CHECK_PROMPT_VERSION, checkItems, checkPrompt, GuideCheck, guideCheckJsonSchema } from '../../../shared/ai/guide-check.ts';
 import { normalizeText } from '../../../shared/ai/notice.ts';
+import { cleanMnemonics, MNEMO_MORE_VERSION, MoreMnemonics, moreMnemonicsJsonSchema, moreMnemonicsPrompt, type MnemonicItem, type MnemoSheet } from '../../../shared/ai/more-mnemonics.ts';
 import { cleanTrueFalse, TF_PROMPT_VERSION, TrueFalse, trueFalseJsonSchema, trueFalsePrompt, type TfSheet, type TrueFalseItem } from '../../../shared/ai/true-false.ts';
 import { mergeRelated, outsideRefs, RELATED_PROMPT_VERSION, RelatedVerdicts, relatedJsonSchema, relatedPrompt, type RelatedArticle } from '../../../shared/ai/related.ts';
 import { QuestClient } from '../../../shared/qbank/client.ts';
@@ -355,6 +359,79 @@ async function prepare(auth: Auth, admin: Admin, planId: string, deadline: numbe
   }
 }
 
+// Acervo da tela Revisões: dos temas já estudados (com revisão de teoria), o mapa mental, os mnemônicos (os da apostila e os
+// gerados a mais) e os gatilhos de prova. Vem da revisão curta; sem ela, da apostila completa. Nada é gerado aqui.
+const LIBRARY_MAX = 200, LIBRARY_PREPARE_MAX = 3, LIBRARY_PREPARE_MIN_MS = 30 * 1000;
+async function library(auth: Auth, admin: Admin, planId: string) {
+  const { data: rows } = await auth.client.from('theory_reviews').select('task_id, session_id, task:tasks(title, subject_id)').eq('plan_id', planId).limit(LIBRARY_MAX);
+  type Row = { task_id: string; session_id: string | null; task: { title: string; subject_id: string | null } | null };
+  const one = async (r: Row) => {
+    const task = { subject_id: r.task?.subject_id ?? null, session_id: r.session_id };
+    const ctx = await resolve(auth.client, admin, auth.user.id, task, 'revisao').catch(() => null);
+    if (!ctx) return null;
+    let guide = await findGuide(admin, ctx);
+    const hasReview = !!guide && !guide.content?.parcial;
+    if (!hasReview) {
+      const full = await resolve(auth.client, admin, auth.user.id, task, 'completa').catch(() => null);
+      const g = full && await findGuide(admin, full);
+      guide = g && !g.content?.parcial ? g : null;
+    }
+    const c = (guide?.content ?? {}) as MnemoSheet;
+    return {
+      taskId: r.task_id, title: r.task?.title ?? '', subjectId: r.task?.subject_id ?? null, guideId: guide?.id ?? null, hasReview,
+      esquema: c.esquema ?? [], mnemonicos: c.mnemonicos ?? [], gatilhos: c.gatilhos ?? [],
+    };
+  };
+  const list = (rows ?? []) as unknown as Row[], themes: NonNullable<Awaited<ReturnType<typeof one>>>[] = [];
+  for (let i = 0; i < list.length; i += 10) for (const t of await Promise.all(list.slice(i, i + 10).map(one))) if (t) themes.push(t);
+  const ids = themes.map((t) => t.guideId).filter((x): x is string => !!x);
+  const { data: extra } = ids.length ? await admin.from('guide_mnemonics').select('guide_id, items').eq('prompt_version', MNEMO_MORE_VERSION).in('guide_id', ids) : { data: [] };
+  const extraOf = new Map((extra ?? []).map((e) => [e.guide_id as string, e.items as MnemonicItem[]]));
+  return themes.map((t) => ({ ...t, extra: t.guideId ? extraOf.get(t.guideId) ?? null : null }));
+}
+
+// Revisões curtas que faltam no Acervo, uma depois da outra enquanto houver tempo (cada uma leva cerca de 10 s).
+async function libraryPrepare(auth: Auth, admin: Admin, taskIds: string[], deadline: number) {
+  const { data: tasks } = await auth.client.from('tasks').select('subject_id, session_id').in('id', taskIds.slice(0, LIBRARY_PREPARE_MAX));
+  for (const task of tasks ?? []) {
+    if (deadline - Date.now() < LIBRARY_PREPARE_MIN_MS) break;
+    const ctx = await resolve(auth.client, admin, auth.user.id, task, 'revisao');
+    if (!ctx || await findGuide(admin, ctx)) continue;
+    const { data: failed } = await admin.from('ai_jobs').select('id').eq('kind', 'study_guide').eq('status', 'failed').eq('input->>cacheKey', ctx.key)
+      .gte('created_at', new Date(Date.now() - PREPARE_RETRY_MS).toISOString()).limit(1);
+    if (isRunning(await lastJob(admin, ctx.key)) || failed?.length) continue;
+    const jobId = await claim(admin, auth.user.id, ctx, 'preparo');
+    if (jobId) await generate(admin, auth.user.id, jobId, ctx, deadline);
+  }
+}
+
+// Mnemônicos novos de um tema, só com os fatos da apostila e sem repetir os dela. Uma vez por apostila (cache
+// compartilhado); lista vazia quando a IA não achou o que mnemonizar.
+async function moreMnemonics(admin: Admin, ownerId: string, guideId: string) {
+  if (!/^[0-9a-f-]{36}$/i.test(guideId)) return [];
+  const { data: hit } = await admin.from('guide_mnemonics').select('items').eq('guide_id', guideId).eq('prompt_version', MNEMO_MORE_VERSION).maybeSingle();
+  if (hit) return hit.items as MnemonicItem[];
+  const { data: guide } = await admin.from('study_guides').select('id, subject_name, title, banca, content').eq('id', guideId).maybeSingle();
+  if (!guide || guide.content?.parcial) return [];
+  const sheet = guide.content as MnemoSheet;
+  const model = Deno.env.get('GEMINI_MODEL') || 'gemini-3.8-flash', apiKey = Deno.env.get('GEMINI_API_KEY') ?? '', started = Date.now();
+  let usage: GeminiUsage | null = null;
+  try {
+    const r = await generateJson({ apiKey, model, schema: MoreMnemonics, jsonSchema: moreMnemonicsJsonSchema(), temperature: 0.6, thinkingLevel: 'low', timeoutMs: 40_000,
+      parts: [{ text: moreMnemonicsPrompt({ subject: guide.subject_name, title: guide.title, banca: String(guide.banca ?? '') }, sheet) }] });
+    usage = r.usage;
+    const items = cleanMnemonics(r.data.mnemonicos, sheet.mnemonicos ?? []);
+    await admin.from('guide_mnemonics').upsert({ guide_id: guideId, prompt_version: MNEMO_MORE_VERSION, items, model }, { onConflict: 'guide_id,prompt_version', ignoreDuplicates: true });
+    await logUsage(admin, { ownerId, operation: 'more_mnemonics', model, promptVersion: MNEMO_MORE_VERSION, usage, latencyMs: Date.now() - started, status: 'ok' });
+    return items;
+  } catch (err) {
+    if (err instanceof GeminiError && err.usage) usage = err.usage;
+    const message = err instanceof Error ? err.message : String(err);
+    await logUsage(admin, { ownerId, operation: 'more_mnemonics', model, promptVersion: MNEMO_MORE_VERSION, usage, latencyMs: Date.now() - started, status: 'error', error: message }).catch(() => {});
+    throw new Error('Não foi possível criar mnemônicos agora.');
+  }
+}
+
 // Certo ou errado da revisão da semana, a partir da revisão curta pronta. Uma vez por revisão (cache compartilhado);
 // lista vazia quando a revisão não existe, ainda está sendo escrita ou a IA não montou um exercício bom.
 async function trueFalse(admin: Admin, ownerId: string, guideId: string) {
@@ -396,6 +473,13 @@ Deno.serve(async (req) => {
     }
     if (body.action === 'pente') return json(200, { items: await penteFino(auth, admin, String(body.taskId ?? '')) });
     if (body.action === 'tf') return json(200, { items: await trueFalse(admin, auth.user.id, String(body.guideId ?? '')) });
+    if (body.action === 'library') return json(200, { themes: await library(auth, admin, String(body.planId ?? '')) });
+    if (body.action === 'library_prepare') {
+      const ids = (Array.isArray(body.taskIds) ? body.taskIds : []).map(String).filter((x: string) => /^[0-9a-f-]{36}$/i.test(x));
+      EdgeRuntime.waitUntil(libraryPrepare(auth, admin, ids, deadline).catch((e) => console.error('library_prepare:', e)));
+      return json(202, { ok: true });
+    }
+    if (body.action === 'more_mnemonics') return json(200, { items: await moreMnemonics(admin, auth.user.id, String(body.guideId ?? '')) });
     const depth: GuideDepth = body.depth === 'revisao' ? 'revisao' : body.depth === 'aprofundamento' ? 'aprofundamento' : 'completa';
     const { data: task } = await auth.client.from('tasks').select('subject_id, session_id').eq('id', String(body.taskId ?? '')).maybeSingle();
     const ctx = task && await resolve(auth.client, admin, auth.user.id, task, depth);
