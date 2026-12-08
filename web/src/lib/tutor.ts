@@ -56,9 +56,10 @@ export const reportTutorQuestion = async (p: { lessonKey: string | null; taskId:
 export const fetchPractice = async (taskId: string, concepts: { id: string; nome: string; essencial: string }[]) =>
   (await call<{ groups: { conceito: string; questions: Question[] }[] }>({ action: 'practice', taskId, concepts })).data.groups;
 
-// taskId: só os conceitos da aula daquele tema (até 3), sem olhar a data (revisão do tema na tela Revisões).
-export const fetchReview = async (planId: string, taskId?: string) =>
-  (await call<{ questions: TutorQuestion[]; concepts: TutorConcept[] }>({ action: 'review', planId, ...(taskId ? { taskId } : {}) })).data;
+// Sem escopo: os conceitos vencidos (até 8). taskId: só os da aula daquele tema; keys: esses conceitos (os soltos de uma
+// matéria). Com escopo: até 3, sem olhar a data (revisão na tela Revisões).
+export const fetchReview = async (planId: string, scope: { taskId?: string; keys?: string[] } = {}) =>
+  (await call<{ questions: TutorQuestion[]; concepts: TutorConcept[] }>({ action: 'review', planId, ...scope })).data;
 
 // ---------- Sessões ----------
 

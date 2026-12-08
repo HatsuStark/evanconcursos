@@ -25,7 +25,6 @@ const ReviewSessionPage = page(() => import('./pages/ReviewSession.tsx'), 'Revie
 const AudioLibraryPage = page(() => import('./pages/AudioLibrary.tsx'), 'AudioLibraryPage');
 const SchedulePage = page(() => import('./pages/Schedule.tsx'), 'SchedulePage');
 const StudyPage = page(() => import('./pages/Study.tsx'), 'StudyPage');
-const TutorReviewPage = page(() => import('./pages/TutorReview.tsx'), 'TutorReviewPage');
 const VerticalizedPage = page(() => import('./pages/Verticalized.tsx'), 'VerticalizedPage');
 
 const Loading = () => <div className="center-page"><div className="spinner" /></div>;
@@ -53,7 +52,7 @@ export function App() {
         <Route path="/revisoes" element={<ReviewsPage />} />
         <Route path="/revisoes/sessao" element={<ReviewSessionPage />} />
         <Route path="/audios" element={<AudioLibraryPage />} />
-        <Route path="/aprender/revisao" element={<TutorReviewPage />} />
+        <Route path="/aprender/revisao" element={<Navigate to="/revisoes" replace />} />
         <Route path="/estudo/:taskId" element={<StudyPage />} />
         <Route path="/materiais" element={<MaterialsPage />} />
         <Route path="/questoes" element={<QuestionsHubPage />} />

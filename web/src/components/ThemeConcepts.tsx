@@ -7,11 +7,13 @@ import { TutorQuestionCard } from './TutorQuestion.tsx';
 
 type Run = TutorState & { lesson: TutorLesson };
 
-// Conceitos da Aula guiada de um tema, no meio da revisão dele: uma pergunta nova por conceito (até 3, os que pedem mais
-// atenção), sem olhar a data. Cada resposta reagenda o conceito, como na revisão de conceitos. Falhou ao preparar: segue.
-export function ThemeConcepts({ planId, taskId, rows, examDate, next }: {
-  planId: string; taskId: string; rows: ConceptRow[]; examDate: string | null; next: { label: string; onClick: () => void };
+// Conceitos da Aula guiada dentro da revisão: uma pergunta nova por conceito, e cada resposta reagenda o conceito.
+// taskId: os do tema (até 3, os que pedem mais atenção, sem olhar a data). keys: esses conceitos (os soltos de uma
+// matéria; até 3). Sem os dois: os vencidos (revisão da semana, até 8). Falhou ao preparar: segue.
+export function ThemeConcepts({ planId, taskId, keys, rows, examDate, next, hint }: {
+  planId: string; taskId?: string; keys?: string[]; rows: ConceptRow[]; examDate: string | null; next: { label: string; onClick: () => void }; hint?: string;
 }) {
+  const keyList = keys?.join('|') ?? '';
   const qc = useQueryClient();
   const [run, setRun] = useState<Run | null>(null);
   const [shown, setShown] = useState<string | null>(null);
@@ -21,13 +23,13 @@ export function ThemeConcepts({ planId, taskId, rows, examDate, next }: {
 
   useEffect(() => {
     let off = false;
-    fetchReview(planId, taskId).then((r) => {
+    fetchReview(planId, taskId ? { taskId } : keyList ? { keys: keyList.split('|') } : {}).then((r) => {
       if (off) return;
       if (!r.questions.length) { setError('Não deu para preparar as perguntas dos conceitos agora.'); return; }
       setRun({ v: 1, queue: r.questions.map((q) => q.id), logs: [], skipped: [], reported: [], known: [], lesson: { titulo: 'Conceitos do tema', conceitos: r.concepts, questoes: r.questions } });
     }).catch((e) => { if (!off) setError((e as Error).message); });
     return () => { off = true; };
-  }, [planId, taskId]);
+  }, [planId, taskId, keyList]);
 
   // Fim: reagenda os conceitos respondidos.
   useEffect(() => {
@@ -45,7 +47,7 @@ export function ThemeConcepts({ planId, taskId, rows, examDate, next }: {
       <GraduationCap size={20} style={{ color: 'var(--violet)' }} />
       <div style={{ flex: 1, minWidth: 200 }}>
         <strong>Conceitos da Aula guiada</strong>
-        <div className="muted small">{run ? `${progress(run).done} de ${progress(run).total} · perguntas novas, sem pistas` : 'Perguntas novas sobre o que você aprendeu na aula deste tema'}</div>
+        <div className="muted small">{run ? `${progress(run).done} de ${progress(run).total} · perguntas novas, sem pistas` : (hint ?? 'Perguntas novas sobre o que você aprendeu na aula deste tema')}</div>
       </div>
       {!done && <button className="btn ghost sm" onClick={next.onClick}>Pular</button>}
     </div>

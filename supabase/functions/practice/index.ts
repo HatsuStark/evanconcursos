@@ -5,6 +5,8 @@
 //   {action:'review', count}           → questões do caderno de erros que vencem hoje (do cache, sem créditos)
 //   {action:'theme_errors', sessionId} → até 5 questões erradas (ou acertadas com dica) da sessão de estudo, ainda no caderno
 //                                         de erros, as mais erradas primeiro, sem olhar a data (do cache, sem créditos)
+//   {action:'loose_errors', subjectId?} → até 5 erros soltos (simulado, questões avulsas, semana: fora das sessões que têm
+//                                         revisão de tema), da matéria ou de todas, os mais errados primeiro, sem olhar a data
 //   {action:'simulado_coverage', planId, size?} → quanto do edital já foi estudado e o escopo recomendado
 //   {action:'simulado_create', kind:'concurso'|'custom', planId?, taskId?, size?, scope?: 'estudado'|'edital', subjects?, banca?, tipo?, timed, minutes?}
 //   {action:'simulado_get', id} · {action:'simulado_finish', id}
@@ -218,6 +220,29 @@ Deno.serve(async (req) => {
       const { data: att } = await admin.from('question_attempts').select('qid').eq('owner_id', auth.user.id).eq('plan_id', plan).eq('session_id', sessionId)
         .or('correct.eq.false,hint_level.gt.0').limit(500);
       const seen = [...new Set((att ?? []).map((a) => a.qid as string))];
+      if (!seen.length) return json(200, { questions: [] });
+      const { data: book } = await admin.from('error_book').select('qid, wrong_count').eq('owner_id', auth.user.id).eq('plan_id', plan).eq('resolved', false)
+        .in('qid', seen).order('wrong_count', { ascending: false }).limit(5);
+      const qids = (book ?? []).map((b) => b.qid as string);
+      const { data: qs } = qids.length ? await admin.from('qbank_questions').select('qid, payload').in('qid', qids) : { data: [] };
+      const byId = new Map((qs ?? []).map((q) => [q.qid, q.payload as PublicQuestion]));
+      return json(200, { questions: await withStatus(admin, auth.user.id, qids.map((id) => byId.get(id)).filter((q): q is PublicQuestion => !!q)) });
+    }
+
+    // Erros que não entram na revisão de nenhum tema: as tentativas fora das sessões de teoria com revisão.
+    if (body.action === 'loose_errors') {
+      const subjectId = str(body.subjectId, 40);
+      const plan = await activePlan(admin, auth.user.id);
+      if (!plan || (subjectId && !/^[\w-]+$/.test(subjectId))) return json(200, { questions: [] });
+      let attQ = admin.from('question_attempts').select('qid, session_id').eq('owner_id', auth.user.id).eq('plan_id', plan)
+        .or('correct.eq.false,hint_level.gt.0').order('created_at', { ascending: false }).limit(2000);
+      if (subjectId) attQ = attQ.eq('subject_id', subjectId);
+      const [{ data: att }, { data: revs }] = await Promise.all([
+        attQ, admin.from('theory_reviews').select('session_id').eq('owner_id', auth.user.id).eq('plan_id', plan).limit(5000),
+      ]);
+      const themed = new Set((revs ?? []).map((r) => r.session_id as string));
+      const inTheme = new Set((att ?? []).filter((a) => a.session_id && themed.has(a.session_id as string)).map((a) => a.qid as string));
+      const seen = [...new Set((att ?? []).map((a) => a.qid as string))].filter((q) => !inTheme.has(q)).slice(0, 300);
       if (!seen.length) return json(200, { questions: [] });
       const { data: book } = await admin.from('error_book').select('qid, wrong_count').eq('owner_id', auth.user.id).eq('plan_id', plan).eq('resolved', false)
         .in('qid', seen).order('wrong_count', { ascending: false }).limit(5);

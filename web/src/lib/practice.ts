@@ -42,6 +42,8 @@ export const searchFree = (filters: FreeFilters, count = 10, exclude: string[] =
 export const questionById = (qid: string) => practice<{ questions: Question[]; reason: string | null }>({ action: 'by_id', qid });
 // Erros de um tema (sessão de estudo), para a revisão do tema: até 5, os mais errados primeiro, sem olhar a data.
 export const themeErrors = async (sessionId: string) => (await practice<{ questions: Question[] }>({ action: 'theme_errors', sessionId })).questions;
+// Erros soltos (simulado, questões avulsas, semana), fora da revisão de qualquer tema: da matéria ou de todas, até 5.
+export const looseErrors = async (subjectId: string | null) => (await practice<{ questions: Question[] }>({ action: 'loose_errors', ...(subjectId ? { subjectId } : {}) })).questions;
 export const reviewDue = (count = 15) => practice<{ questions: Question[]; stages: Record<string, { stage: number; wrong: number }> }>({ action: 'review', count });
 
 // Matérias do concurso ativo já ligadas ao banco de questões (atalhos nos filtros).

@@ -4,7 +4,8 @@
 //     começa a gerar em segundo plano e responde 202 {pending}.
 //   {taskId, poll:true} → como acima, sem começar nada; 502 se a geração falhou.
 //   {action:'grade', subject, question, answer} → 200 {correta, comentario}; correção de resposta escrita.
-//   {action:'review', planId} → 200 {questions, concepts}; uma pergunta nova para cada conceito vencido (até 8).
+//   {action:'review', planId, taskId?, keys?} → 200 {questions, concepts}; uma pergunta nova para cada conceito vencido (até 8);
+//     com taskId (conceitos do tema) ou keys (conceitos soltos da matéria): até 3, sem olhar a data.
 //   {action:'report', lessonKey, taskId, question, reason, note} → 200; tira a pergunta da aula e manda para a triagem.
 //   {action:'practice', taskId, concepts} → 200 {groups}; questões reais já no banco do app que treinam cada conceito (as
 //     que o estudante ainda não resolveu). Elas são resolvidas na tarefa e contam na meta de questões.
@@ -259,15 +260,18 @@ async function grade(auth: Auth, admin: Admin, body: Record<string, unknown>) {
 interface ConceptRow { concept_key: string; name: string; essence: string; base: string; context: { subject?: string; banca?: string } | null; level: Level; lapses: number; due_on: string | null; recent: string[] }
 
 // taskId: os conceitos da aula daquele tema (até THEME_CONCEPTS, os que pedem mais atenção), sem olhar a data: é a
-// revisão do tema na tela Revisões, que o estudante faz quando quiser.
+// revisão do tema na tela Revisões, que o estudante faz quando quiser. keys: os conceitos soltos de uma matéria (sem tema
+// com revisão), no fim da revisão dela; mesmas regras.
 const THEME_CONCEPTS = 3;
-async function review(auth: Auth, admin: Admin, planId: string, taskId: string | null = null) {
+async function review(auth: Auth, admin: Admin, planId: string, taskId: string | null = null, keys: string[] = []) {
   const today = new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 10); // dia de Brasília
+  const scoped = !!taskId || keys.length > 0;
   let query = auth.client.from('tutor_concepts').select('concept_key, name, essence, base, context, level, lapses, due_on, recent').eq('plan_id', planId);
-  query = taskId ? query.eq('task_id', taskId).not('due_on', 'is', null) : query.lte('due_on', today);
+  query = taskId ? query.eq('task_id', taskId).not('due_on', 'is', null)
+    : keys.length ? query.in('concept_key', keys).not('due_on', 'is', null) : query.lte('due_on', today);
   const { data: rows, error } = await query.limit(500);
   if (error) throw new Error(error.message);
-  const due = taskId ? dueConcepts((rows ?? []) as ConceptRow[], '9999-12-31', THEME_CONCEPTS) : dueConcepts((rows ?? []) as ConceptRow[], today);
+  const due = scoped ? dueConcepts((rows ?? []) as ConceptRow[], '9999-12-31', THEME_CONCEPTS) : dueConcepts((rows ?? []) as ConceptRow[], today);
   if (!due.length) return json(200, { questions: [], concepts: [] });
   const subject = due[0]!.context?.subject ?? '';
   // Lei seca dos dispositivos que fundamentam os conceitos (os mesmos trechos que a aula usou).
@@ -396,7 +400,10 @@ Deno.serve(async (req) => {
   const admin = adminClient();
   try {
     if (body.action === 'grade') return await grade(auth, admin, body);
-    if (body.action === 'review') return await review(auth, admin, String(body.planId ?? ''), body.taskId ? String(body.taskId) : null);
+    if (body.action === 'review') {
+      const keys = Array.isArray(body.keys) ? body.keys.map((k: unknown) => String(k).slice(0, 160)).slice(0, 20) : [];
+      return await review(auth, admin, String(body.planId ?? ''), body.taskId ? String(body.taskId) : null, keys);
+    }
     if (body.action === 'report') return await report(auth, admin, body);
     if (body.action === 'practice') return await practice(auth, admin, body);
     return await lesson(auth, admin, body);

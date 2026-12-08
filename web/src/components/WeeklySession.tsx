@@ -11,7 +11,7 @@ import { wholeThemeTitle } from '../../../shared/domain/parts.ts';
 import { ymd } from '../../../shared/domain/dates.ts';
 import { PRACTICE_MIN_PER_QUESTION } from '../../../shared/domain/scheduler.ts';
 import { useDueCounts } from '../lib/practice.ts';
-import { toggleTaskDone, type SubjectRow } from '../lib/plans.ts';
+import { toggleTaskDone, useActivePlan, type SubjectRow } from '../lib/plans.ts';
 import { nextQuestions, type Question } from '../lib/questions.ts';
 import { supabase } from '../lib/supabase.ts';
 import type { TheoryReview } from '../lib/theoryReviews.ts';
@@ -21,6 +21,7 @@ import { QuestionsPanel } from './QuestionsPanel.tsx';
 import { ReviewCards } from './ReviewCards.tsx';
 import { TheoryReviewCard } from './TheoryReviewCard.tsx';
 import { AudioReview } from './AudioReview.tsx';
+import { ThemeConcepts } from './ThemeConcepts.tsx';
 
 const ERROR_BATCH = 10, MAX_BATCHES = 8; // até 80 erros vencidos por sessão
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
@@ -63,7 +64,10 @@ export function WeeklySession({ task, subjects, practiced }: { task: WeeklyTask;
   const qc = useQueryClient();
   const navigate = useNavigate();
   const session = useQuery({ queryKey: ['weekly-session', task.id], queryFn: () => loadSession(task), staleTime: Infinity, refetchOnMount: 'always', refetchOnWindowFocus: false });
-  const concepts = (useTutorConcepts(task.plan_id).data ?? []).filter((c) => c.due_on && c.due_on <= ymd(new Date())).length;
+  const conceptRows = useTutorConcepts(task.plan_id).data ?? [];
+  const concepts = conceptRows.filter((c) => c.due_on && c.due_on <= ymd(new Date())).length;
+  const examDate = useActivePlan().data?.notice.exam_date ?? null;
+  const [conceptsOpen, setConceptsOpen] = useState<'closed' | 'open' | 'done'>('closed');
   const cards = useDueCounts(task.plan_id).data?.cards ?? 0;
   const [phase, setPhase] = useState<Phase>({ at: 'intro' });
   const [busy, setBusy] = useState(false);
@@ -178,10 +182,13 @@ export function WeeklySession({ task, subjects, practiced }: { task: WeeklyTask;
         </div>
       </div>
       {!!looseQs.length && <QuestionsPanel key="loose" source={{ kind: 'list', taskId: task.id, planId: task.plan_id, questions: looseQs }} />}
-      {!!concepts && (
+      {conceptsOpen === 'open' ? (
+        <ThemeConcepts planId={task.plan_id} rows={conceptRows} examDate={examDate} hint="Perguntas novas sobre os conceitos das aulas guiadas"
+          next={{ label: 'Continuar', onClick: () => setConceptsOpen('done') }} />
+      ) : !!concepts && conceptsOpen === 'closed' && (
         <div className="glass card material-row">
           <div style={{ flex: 1, minWidth: 200 }}><div>Conceitos da Aula guiada</div><div className="muted small">{plural(concepts, 'conceito para revisar', 'conceitos para revisar')} · perguntas novas</div></div>
-          <Link className="btn ghost sm" to="/aprender/revisao">Revisar</Link>
+          <button className="btn ghost sm" onClick={() => setConceptsOpen('open')}>Revisar</button>
         </div>
       )}
       {!!cards && (

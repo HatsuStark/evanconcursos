@@ -1,8 +1,7 @@
-import { BookX, ChevronDown, Headphones, Layers, Library, Lightbulb, Play, RotateCcw } from 'lucide-react';
+import { ChevronDown, Headphones, Layers, Library, Play, RotateCcw } from 'lucide-react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { wholeThemeTitle } from '../../../shared/domain/parts.ts';
 import { groupReviews, memoryStrength, strengthLabel, upcomingDays } from '../../../shared/domain/theory-reviews.ts';
-import { LEVEL_LABEL, type Level } from '../../../shared/domain/tutor.ts';
 import { ReviewLibrary } from '../components/ReviewLibrary.tsx';
 import { Shell } from '../components/Shell.tsx';
 import { fmtDate, SubjectIcon } from '../components/ui.tsx';
@@ -20,8 +19,8 @@ const ago = (iso: string, today: string) => {
   return n <= 0 ? 'revisado hoje' : n === 1 ? 'revisado ontem' : `revisado há ${n} dias`;
 };
 
-// Tela Revisões: as sugeridas para hoje no topo (um botão abre a sessão), os próximos dias, os atalhos de erros, flashcards,
-// conceitos e áudios, e os temas por matéria, da mais fraca para a mais forte. Livre: qualquer tema, a qualquer hora, e a
+// Tela Revisões: as sugeridas para hoje no topo (um botão abre a sessão), os próximos dias, os atalhos de flashcards e
+// áudios (erros e conceitos da Aula guiada entram dentro da revisão de cada tema e no fim da de cada matéria), e os temas por matéria, da mais fraca para a mais forte. Livre: qualquer tema, a qualquer hora, e a
 // revisão sempre conta; a agenda só sugere (sem "vencido" nem "atrasado").
 export function ReviewsPage() {
   const r = useReviewToday();
@@ -36,7 +35,6 @@ export function ReviewsPage() {
   const rows = r.reviews.data!, t0 = r.today, g = groupReviews(rows, t0);
   const strength = (x: TheoryReview) => memoryStrength(x, t0);
   const overall = avg(rows.map(strength));
-  const conceptRows = r.conceptRows.data ?? [];
   const weeklyDays = new Set(tasks.filter((t) => t.kind === 'weekly_review' && !t.done_at).map((t) => t.date));
   const week = upcomingDays(rows, t0);
   const nextDue = g.scheduled[0]?.due_on;
@@ -51,7 +49,7 @@ export function ReviewsPage() {
     <div className="glass rv-hero">
       <div className="rv-hero-main">
         <span className="badge lime">Revisão da semana</span>
-        <h2>{r.total ? [r.themes.length && plural(r.themes.length, 'tema', 'temas'), r.nErrors && plural(r.nErrors, 'erro', 'erros'), r.nCards && plural(r.nCards, 'flashcard', 'flashcards'), r.nConcepts && plural(r.nConcepts, 'conceito', 'conceitos')].filter(Boolean).join(' · ') : 'Nada vencido nesta semana'}</h2>
+        <h2>{r.total ? [r.themes.length && plural(r.themes.length, 'tema', 'temas'), r.nErrors && plural(r.nErrors, 'erro', 'erros'), r.nCards && plural(r.nCards, 'flashcard', 'flashcards'), r.nConcepts && plural(r.nConcepts, 'conceito', 'conceitos')].filter(Boolean).join(' · ') : 'Tudo em dia nesta semana'}</h2>
         <p className="muted">Guiada, um tema por vez: cartões, erros do tema e as questões da semana.</p>
       </div>
       <Link className="btn rv-start" to={`/estudo/${r.weekly.id}`}><Play size={18} /> Começar{r.total ? ` · ~${r.minutes} min` : ''}</Link>
@@ -80,9 +78,7 @@ export function ReviewsPage() {
   );
 
   const shortcuts = [
-    { to: '/questoes?aba=revisar', icon: BookX, color: 'var(--orange)', title: 'Caderno de erros', n: r.errors, unit: ['questão para refazer', 'questões para refazer'] },
     { to: '/questoes?aba=flashcards', icon: Layers, color: 'var(--violet)', title: 'Flashcards das questões', n: r.cards, unit: ['mnemônico para rever', 'mnemônicos para rever'] },
-    { to: '/aprender/revisao', icon: Lightbulb, color: 'var(--cyan)', title: 'Conceitos da Aula guiada', n: r.concepts, unit: ['conceito para revisar', 'conceitos para revisar'] },
   ] as const;
 
   const rail = (
@@ -97,16 +93,6 @@ export function ReviewsPage() {
         <div className="stat"><strong style={{ color: 'var(--violet)' }}>{g.finished.length}</strong><span>consolidados</span></div>
       </div>
       <p className="faint small">Revise qualquer tema quando quiser: toda revisão conta. As sugestões seguem 1, 7 e 30 dias. A força sobe quando você lembra e cai quando esquece ou passa muito tempo sem rever.</p>
-      {!!conceptRows.length && (
-        <>
-          <h3 style={{ marginTop: 18 }}>Conceitos (Aula guiada)</h3>
-          <div className="stats">
-            {(['dominado', 'em_progresso', 'atencao'] as Level[]).map((lv) => (
-              <div key={lv} className="stat"><strong style={{ color: lv === 'dominado' ? 'var(--lime)' : lv === 'atencao' ? 'var(--orange)' : 'var(--cyan)' }}>{conceptRows.filter((c) => c.level === lv).length}</strong><span>{LEVEL_LABEL[lv].toLowerCase()}</span></div>
-            ))}
-          </div>
-        </>
-      )}
     </section>
   );
 
