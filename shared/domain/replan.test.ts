@@ -128,6 +128,12 @@ describe('rebalanceamento troca o título junto com a matéria', () => {
     const r = rebalance([t], subs, [...wrong('a', 20), ...right('b', 20)], { target: 0.8 }, TODAY, NOW);
     expect(r?.tasks[0]).toMatchObject({ subjectId: 'a', title: 'Língua Portuguesa: questões dos pontos fracos' });
   });
+  it('reorganização: reforço que muda de matéria também leva o nome da nova', () => {
+    const t = task('2030-03-12', 'consolidation', 'b', { title: 'Matemática: questões dos pontos fracos' });
+    const subs = [{ id: 'a', name: 'Língua Portuguesa', weight: 3 }, { id: 'b', name: 'Matemática', weight: 3 }];
+    const r = replan([t], subs, [...wrong('a', 20), ...right('b', 20)], TODAY, NOW);
+    expect(r.tasks[0]).toMatchObject({ subjectId: 'a', title: 'Língua Portuguesa: questões dos pontos fracos' });
+  });
   it('sem nome ou sem prefixo, o título fica', () => {
     expect(retitle('Matemática: questões dos pontos fracos')).toBe('Matemática: questões dos pontos fracos');
     expect(retitle('Revisão geral', 'Português')).toBe('Revisão geral');

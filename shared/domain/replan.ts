@@ -17,7 +17,7 @@ export interface ReplanTask {
   id: string; date: string; minutes: number; kind: string; subject_id: string | null; session_id: string | null;
   title: string; keyword: string; goal_questions: number; done_at: string | null; position?: number;
 }
-export interface ReplanSubject { id: string; weight: number }
+export interface ReplanSubject { id: string; weight: number; name?: string }
 export interface ReplanAttempt { subject_id: string | null; correct: boolean; error_reason: string | null; created_at: string }
 export interface NewTask {
   date: string; position: number; minutes: number; kind: string; subjectId: string | null; sessionId: string | null;
@@ -105,7 +105,7 @@ export function replan(tasks: ReplanTask[], subjects: ReplanSubject[], attempts:
     rest.forEach((t, i) => {
       const subjectId = subjects[seq[i]!]!.id;
       if (subjectId === t.subject_id) kept.add(t.id);
-      else add(t, { ...t, subject_id: subjectId }, 0, t.minutes, t.goal_questions);
+      else add(t, { ...t, subject_id: subjectId, title: retitle(t.title, subjects[seq[i]!]!.name) }, 0, t.minutes, t.goal_questions);
     });
   }
 
