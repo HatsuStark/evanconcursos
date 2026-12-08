@@ -30,9 +30,15 @@ import { dropBrokenMarks, hasMark, missingMark } from '../ai/marks.ts';
 export const OWN_PREFIX = 'own-';
 
 const escape = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-// Texto da transcrição (parágrafos por linha em branco, destaques em **negrito**) para o HTML que a tela já exibe.
+// Texto da transcrição (parágrafos por linha em branco, destaques em ***negrito e itálico***, **negrito** e *itálico*) para o
+// HTML que a tela já exibe. O triplo vem antes: o duplo sozinho deixava "<strong>*texto</strong>*" e a questão que pergunta
+// pela formatação perdia o itálico. O simples só vale colado ao texto ("2 * 3" fica).
 export function ownHtml(text: string) {
-  const inline = (s: string) => escape(s).replace(/\*\*(.+?)\*\*/gs, '<strong>$1</strong>').replace(/\n/g, '<br>');
+  const inline = (s: string) => escape(s)
+    .replace(/\*\*\*([^*\n]+?)\*\*\*/g, '<strong><em>$1</em></strong>')
+    .replace(/\*\*(.+?)\*\*/gs, '<strong>$1</strong>')
+    .replace(/(?<![*\w])\*(?=[^\s*])([^*\n]+?)(?<=[^\s*])\*(?![*\w])/g, '<em>$1</em>')
+    .replace(/\n/g, '<br>');
   return text.trim().split(/\n\s*\n/).map((p) => `<p>${inline(p.trim())}</p>`).join('');
 }
 
@@ -93,9 +99,21 @@ export const onlyCredit = (html: string) =>
 // Também quando o comando é genérico e cada alternativa cita o trecho e fala da "palavra destacada" nele: alternativa assim
 // sem marca perdeu o negrito na transcrição (ex.: "Em “o desenho da sociedade…”, a palavra destacada…").
 const ALT_REFERS = /\b(palavras?|express(ão|ões)|termos?|vocábulos?|trechos?|verbos?|formas? verba(l|is)|pronomes?|conjunç(ão|ões)|locuç(ão|ões))\s+(destacad|sublinhad|grifad|em destaque|em negrito)/i;
+// Também quando as alternativas vêm iguais: a diferença entre elas era formatação (itálico, negrito) ou fórmula que a
+// transcrição perdeu ("Brasil" cinco vezes, "( );" em quatro). Todas iguais, três ou mais iguais, ou repetida sem letra nem
+// número. Duas iguais com texto (erro de digitação da prova, "I, II e IV" duas vezes) ainda dá para responder; quando a
+// repetida é o gabarito, ownRows tira.
+const altKey = (html: string) => html.replace(/\s+/g, ' ').trim();
+export const lostAlts = (alts: { texto: string }[]) => {
+  const count = new Map<string, number>();
+  for (const a of alts) { const k = altKey(a.texto ?? ''); count.set(k, (count.get(k) ?? 0) + 1); }
+  if (alts.length >= 2 && count.size === 1) return true;
+  return [...count].some(([k, n]) => n >= 3 || (n >= 2 && !/[\p{L}\p{N}]/u.test(textOf(k))));
+};
 export const lacksMark = (p: { enunciado: string; alternativas?: { texto: string }[]; textos?: string[]; anexos?: string[] }) => {
-  if (p.anexos?.length || (p.textos ?? []).some(hasMark)) return false;
   const alts = p.alternativas ?? [];
+  if (lostAlts(alts)) return true;
+  if (p.anexos?.length || (p.textos ?? []).some(hasMark)) return false;
   if (missingMark(p.enunciado ?? '')) return !alts.length || !alts.every((a) => hasMark(a.texto ?? ''));
   // Enunciado que fala de aspas ou de "destacar" já diz qual é o trecho destacado (o que está entre aspas).
   if (/\baspas\b|\bdestac(ar|a|am|ou)\b/i.test(p.enunciado ?? '')) return false;
@@ -135,6 +153,8 @@ export function ownRows(exam: OwnExam, qidOf: (numero: number) => string): { row
     };
     if (lacksText(row.payload)) { skip('sem texto'); dropped.push(qid); continue; }
     if (lacksMark(row.payload)) { skip('sem destaque'); dropped.push(qid); continue; }
+    const alts = row.payload.alternativas, certa = alts.find((a) => a.letra === gabarito);
+    if (certa && alts.some((a) => a !== certa && altKey(a.texto) === altKey(certa.texto))) { skip('gabarito repetido'); dropped.push(qid); continue; }
     rows.push(row);
   }
   return { rows, skipped, dropped };

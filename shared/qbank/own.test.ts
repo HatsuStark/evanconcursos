@@ -16,6 +16,29 @@ describe('banco próprio', () => {
     expect(ownHtml('a <b> **forte**\nlinha\n\nnovo')).toBe('<p>a &lt;b&gt; <strong>forte</strong><br>linha</p><p>novo</p>');
   });
 
+  it('converte negrito e itálico juntos e itálico simples, sem pegar asterisco solto', () => {
+    expect(ownHtml('“***Estamos no ano de 2024.***”')).toBe('<p>“<strong><em>Estamos no ano de 2024.</em></strong>”</p>');
+    expect(ownHtml('o *Aedes aegypti* e **forte**')).toBe('<p>o <em>Aedes aegypti</em> e <strong>forte</strong></p>');
+    expect(ownHtml('2 * 3 * 4 e nota*')).toBe('<p>2 * 3 * 4 e nota*</p>');
+  });
+
+  it('lacksMark: alternativas iguais (formatação perdida) não têm como ser respondidas', () => {
+    const alts = (...t: string[]) => t.map((texto) => ({ texto }));
+    expect(lacksMark({ enunciado: '<p>A palavra será apresentada assim:</p>', alternativas: alts('<p>Brasil</p>', '<p>Brasil</p>', '<p>Brasil</p>') })).toBe(true);
+    expect(lacksMark({ enunciado: '<p>A palavra será apresentada assim:</p>', alternativas: alts('<p>Brasil</p>', '<p><em>Brasil</em></p>') })).toBe(false);
+    expect(lacksMark({ enunciado: '<p>A fórmula é</p>', alternativas: alts('<p>( );</p>', '<p>( ( ));</p>', '<p>( );</p>') })).toBe(true);
+    // Erro de digitação da prova: duas iguais com texto ainda dá para responder.
+    expect(lacksMark({ enunciado: '<p>Estão corretas</p>', alternativas: alts('<p>I e II.</p>', '<p>I e III.</p>', '<p>I e II.</p>', '<p>II e III.</p>') })).toBe(false);
+  });
+
+  it('ownRows tira a questão cujo gabarito tem alternativa gêmea', () => {
+    const alts = [{ letra: 'A', texto: 'I e II.' }, { letra: 'B', texto: 'I e III.' }, { letra: 'C', texto: 'I e II.' }];
+    expect(ownRows(exam([q({ enunciado: 'Estão corretas', alternativas: alts, gabarito: 'B' })]), (n) => `own-${n}`).rows).toHaveLength(1);
+    const r = ownRows(exam([q({ enunciado: 'Estão corretas', alternativas: alts, gabarito: 'A' })]), (n) => `own-${n}`);
+    expect(r.rows).toHaveLength(0);
+    expect(r.dropped).toEqual(['own-1']);
+  });
+
   it('gera linha no formato público, com banca e carreiras da classificação', () => {
     const { rows } = ownRows(exam([q({ texto_associado: 'T1' })]), (n) => `own-${n}`);
     expect(rows).toHaveLength(1);
