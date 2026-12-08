@@ -133,7 +133,7 @@ async function collect(admin: Admin, ownerId: string, task: { id: string; plan_i
   selection.themes = selection.themes.slice(0, MAX_THEMES);
   selection.errors = selection.errors.slice(0, MAX_ERROR_QUESTIONS);
 
-  // Materiais: apostila (revisão curta e completa, as já geradas) e a lei de cada tema; questões erradas; conceitos.
+  // Materiais: apostila (revisão curta e completa, as já geradas) e a lei de cada tema; questões erradas.
   const themeMats = (await Promise.all(selection.themes.map(async (t) => {
     const tk = (tasks ?? []).find((x) => x.session_id === t.id);
     if (!tk) return null;
@@ -158,18 +158,12 @@ async function collect(admin: Admin, ownerId: string, task: { id: string; plan_i
     const p = q.payload as { enunciado?: string; alternativas?: { letra: string; texto: string }[] };
     return { qid: e.qid, themeId: e.themeId, enunciado: p.enunciado ?? '', alternativas: p.alternativas ?? [], gabarito: q.gabarito, resumo: (q.explanation as { resumo?: string } | null)?.resumo ?? '', times: e.times };
   }).filter((x): x is ErrorQuestion => x !== null && !!x.enunciado);
-  // Conceitos da Aula guiada: só nas revisões semanais (pílulas são por tema; véspera não traz nada fora do essencial).
-  const { data: concepts } = mode === 'weekly' || mode === 'final'
-    ? await admin.from('tutor_concepts').select('name, essence, task_id, level, lapses').eq('owner_id', ownerId).eq('plan_id', task.plan_id)
-      .or('level.eq.atencao,lapses.gt.0').lte('due_on', today).limit(6)
-    : { data: [] };
 
   // Ids curtos para a IA (T1, T2…): o id interno não sai do servidor.
   const themeIds = new Map(selection.themes.map((t, i) => [t.id, `T${i + 1}`]));
   const materials = buildMaterials({
     themes: themeMats.map((t) => ({ ...t, id: themeIds.get(t.id)! })),
     errors: errors.map((e) => ({ ...e, themeId: e.themeId ? themeIds.get(e.themeId) ?? null : null })),
-    concepts: (concepts ?? []).map((c) => ({ themeId: null, name: c.name, essence: c.essence })),
   });
   const versions = themeMats.flatMap((t) => t.versions).sort();
   const scriptKey = await sha256Hex(JSON.stringify({

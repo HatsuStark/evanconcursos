@@ -20,7 +20,7 @@ const ago = (iso: string, today: string) => {
 };
 
 // Tela Revisões: as sugeridas para hoje no topo (um botão abre a sessão), os próximos dias, os atalhos de flashcards e
-// áudios (erros e conceitos da Aula guiada entram dentro da revisão de cada tema e no fim da de cada matéria), e os temas por matéria, da mais fraca para a mais forte. Livre: qualquer tema, a qualquer hora, e a
+// áudios (os erros entram dentro da revisão de cada tema e no fim da de cada matéria), e os temas por matéria, da mais fraca para a mais forte. Livre: qualquer tema, a qualquer hora, e a
 // revisão sempre conta; a agenda só sugere (sem "vencido" nem "atrasado").
 export function ReviewsPage() {
   const r = useReviewToday();
@@ -49,7 +49,7 @@ export function ReviewsPage() {
     <div className="glass rv-hero">
       <div className="rv-hero-main">
         <span className="badge lime">Revisão da semana</span>
-        <h2>{r.total ? [r.themes.length && plural(r.themes.length, 'tema', 'temas'), r.nErrors && plural(r.nErrors, 'erro', 'erros'), r.nCards && plural(r.nCards, 'flashcard', 'flashcards'), r.nConcepts && plural(r.nConcepts, 'conceito', 'conceitos')].filter(Boolean).join(' · ') : 'Tudo em dia nesta semana'}</h2>
+        <h2>{r.total ? [r.themes.length && plural(r.themes.length, 'tema', 'temas'), r.nErrors && plural(r.nErrors, 'erro', 'erros'), r.nCards && plural(r.nCards, 'flashcard', 'flashcards')].filter(Boolean).join(' · ') : 'Tudo em dia nesta semana'}</h2>
         <p className="muted">Guiada, um tema por vez: cartões, erros do tema e as questões da semana.</p>
       </div>
       <Link className="btn rv-start" to={`/estudo/${r.weekly.id}`}><Play size={18} /> Começar{r.total ? ` · ~${r.minutes} min` : ''}</Link>
@@ -62,7 +62,7 @@ export function ReviewsPage() {
         <div className="rv-chips">
           {r.themes.map((x) => <span key={x.id} className="rv-chip"><i style={{ background: strengthColor(strength(x)) }} />{wholeThemeTitle(x.task.title)}</span>)}
         </div>
-        <p className="faint small">Em cada tema: cartões, os conceitos da aula e as questões que você errou nele. Quer outro tema? Escolha abaixo, por matéria.</p>
+        <p className="faint small">Em cada tema: cartões e as questões que você errou nele. Quer outro tema? Escolha abaixo, por matéria.</p>
       </div>
       <Link className="btn rv-start" to="/revisoes/sessao"><Play size={18} /> Começar</Link>
     </div>

@@ -19,7 +19,7 @@ import { useCommentsCount } from '../lib/comments.ts';
 import { QuestionBody } from './QuestionBody.tsx';
 
 // De onde vêm as questões: tarefa do cronograma, busca livre, uma questão pelo ID, revisão do caderno de erros ou uma
-// lista já escolhida para a tarefa (as questões reais de um conceito da Aula guiada: contam na meta como as da tarefa).
+// lista já escolhida (erros de um tema ou soltos, na revisão).
 // mixed: questões da semana na revisão semanal e reforço sem sessão (temas já estudados, misturados; cada questão conta para o tema dela).
 export type Source = { kind: 'task'; taskId: string; planId: string; mixed?: boolean } | { kind: 'free'; filters: FreeFilters } | { kind: 'id'; qid: string } | { kind: 'review' }
   | { kind: 'list'; taskId: string | null; planId: string; questions: Question[]; review?: boolean }; // review: respostas contam como revisão, fora da tarefa; taskId null: erros soltos

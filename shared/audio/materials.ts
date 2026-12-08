@@ -1,4 +1,4 @@
-// Materiais da revisão em áudio: apostilas, lei, questões erradas e conceitos viram textos-fonte numerados (M1, M2…)
+// Materiais da revisão em áudio: apostilas, lei, questões erradas viram textos-fonte numerados (M1, M2…)
 // com teto de tamanho. Tirar duplicidades e cortar no limite fica aqui, sem IA. A lei vai literal, para a conferência
 // poder checar prazos e artigos.
 import { MAX_SOURCE_CHARS } from './config.ts';
@@ -52,11 +52,10 @@ export function questionText(q: ErrorQuestion) {
 const norm = (t: string) => t.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
 
 // Numera, tira duplicadas (mesmo texto) e corta no teto: cada tema recebe uma fatia proporcional ao tempo dele; a lei
-// fica com até 40% da fatia do tema, o resto vai para a apostila; questões e conceitos dividem o que sobra.
+// fica com até 40% da fatia do tema, o resto vai para a apostila; as questões dividem o que sobra.
 export function buildMaterials(input: {
   themes: { id: string; title: string; minutes: number; guide: string; law: { ref: string; text: string }[] }[];
   errors: ErrorQuestion[];
-  concepts: { themeId: string | null; name: string; essence: string }[];
 }, maxChars = MAX_SOURCE_CHARS): Material[] {
   const out: Material[] = [];
   const seen = new Set<string>();
@@ -66,7 +65,7 @@ export function buildMaterials(input: {
     seen.add(key);
     out.push({ ...m, id: `M${out.length + 1}` });
   };
-  const extra = input.errors.length || input.concepts.length ? 0.2 : 0;
+  const extra = input.errors.length ? 0.2 : 0;
   const themeBudget = maxChars * (1 - extra), totalMin = input.themes.reduce((a, t) => a + t.minutes, 0) || 1;
   for (const t of input.themes) {
     const slice = themeBudget * (t.minutes / totalMin);
@@ -82,8 +81,7 @@ export function buildMaterials(input: {
     if (t.guide) add({ themeId: t.id, kind: 'revisao', title: t.title, text: t.guide.slice(0, Math.floor(slice - used)) });
     if (law.length) add({ themeId: t.id, kind: 'lei', title: `Lei seca: ${t.title}`, text: law.join('\n') });
   }
-  const per = extra ? (maxChars * extra) / Math.max(1, input.errors.length + input.concepts.length) : 0;
+  const per = extra ? (maxChars * extra) / Math.max(1, input.errors.length) : 0;
   for (const q of input.errors) add({ themeId: q.themeId, kind: 'questao', title: 'Questão que o aluno errou', text: questionText(q).slice(0, Math.max(400, Math.floor(per))) });
-  for (const c of input.concepts) add({ themeId: c.themeId, kind: 'conceito', title: `Conceito com atenção: ${c.name}`, text: `${c.name}: ${c.essence}`.slice(0, Math.max(300, Math.floor(per))) });
   return out;
 }

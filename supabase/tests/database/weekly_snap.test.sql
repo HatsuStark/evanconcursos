@@ -1,4 +1,4 @@
--- Revisão sem acúmulo: intervalos longos caem no dia da revisão semanal mais próximo (teoria, caderno de erros e conceitos).
+-- Revisão sem acúmulo: intervalos longos caem no dia da revisão semanal mais próximo (teoria e caderno de erros).
 begin;
 select no_plan();
 insert into auth.users (id, email) values ('00000000-0000-4000-8000-0000000000c7', 'snap@test.local');
@@ -50,17 +50,6 @@ select is((select due_on from public.error_book where qid = 'snap-q1'), current_
 select is((select count(*) from public.flashcards where ref = 'snap-q1'), 0::bigint, 'erro não vira flashcard');
 select public.record_answer_for('00000000-0000-4000-8000-0000000000c7', 'snap-q1', 'B', 'review', 'c7200000-0000-4000-8000-000000000001');
 select is((select due_on from public.error_book where qid = 'snap-q1'), pg_temp.today() + 6, 'acerto na revisão: próxima no dia da revisão semanal');
-
--- Conceitos da Aula guiada: intervalo de 7 dias ou mais vai para a revisão semanal.
-insert into public.tutor_concepts (owner_id, concept_key, plan_id, name, level, due_on) values
-  ('00000000-0000-4000-8000-0000000000c7', 'a:perto', 'c7200000-0000-4000-8000-000000000001', 'Perto', 'em_progresso', pg_temp.today() + 3),
-  ('00000000-0000-4000-8000-0000000000c7', 'a:semana', 'c7200000-0000-4000-8000-000000000001', 'Semana', 'em_progresso', pg_temp.today() + 8),
-  ('00000000-0000-4000-8000-0000000000c7', 'a:longe', 'c7200000-0000-4000-8000-000000000001', 'Longe', 'dominado', pg_temp.today() + 20);
-select is((select due_on from public.tutor_concepts where concept_key = 'a:perto'), pg_temp.today() + 3, 'intervalo curto fica como está');
-select is((select due_on from public.tutor_concepts where concept_key = 'a:semana'), pg_temp.today() + 6, '8 dias vira o dia da revisão semanal');
-select is((select due_on from public.tutor_concepts where concept_key = 'a:longe'), pg_temp.today() + 20, 'sem revisão semanal perto fica na data');
-update public.tutor_concepts set due_on = pg_temp.today() + 9 where concept_key = 'a:longe';
-select is((select due_on from public.tutor_concepts where concept_key = 'a:longe'), pg_temp.today() + 6, 'atualização também encaixa');
 
 select * from finish();
 rollback;

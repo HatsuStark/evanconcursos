@@ -1,5 +1,5 @@
-// Carga de revisão por conta, só leitura: o que vence hoje em cada fila (temas de teoria, caderno de erros, flashcards e
-// conceitos da Aula guiada), quanto passou de 7 dias, o maior atraso, o ritmo dos últimos 14 dias, as revisões semanais
+// Carga de revisão por conta, só leitura: o que vence hoje em cada fila (temas de teoria, caderno de erros e
+// flashcards), quanto passou de 7 dias, o maior atraso, o ritmo dos últimos 14 dias, as revisões semanais
 // das últimas 4 semanas e os dias com questões. Contas aparecem pelo início do md5 do e-mail.
 // Uso: node scripts/review-load.mjs
 // Base de comparação (2026-11-22, antes da revisão sem acúmulo): conta mais ativa com 18 temas, 10 erros, 20 flashcards
@@ -21,7 +21,6 @@ const QUERIES = {
   erros: `select owner_id, count(*) filter (where not resolved and due_on<=${T}) vencem, count(*) filter (where not resolved and due_on<${T}-7) mais_de_7d,
     max(${T}-due_on) filter (where not resolved and due_on<=${T}) maior_atraso, count(*) filter (where not resolved) abertos from public.error_book group by 1`,
   flashcards: `select owner_id, count(*) filter (where due_on<=${T}) vencem, count(*) filter (where due_on<${T}-7) mais_de_7d, count(*) total from public.flashcards group by 1`,
-  conceitos: `select owner_id, count(*) filter (where due_on<=${T}) vencem, count(*) filter (where due_on<${T}-7) mais_de_7d, count(*) total, sum(reviews) revisoes from public.tutor_concepts group by 1`,
   semanal_4sem: `select owner_id, count(*) filter (where date<=${T}) passaram, count(*) filter (where date<=${T} and done_at is not null) feitas, min(date) filter (where date>${T}) proxima
     from public.tasks where kind='weekly_review' and superseded_in_version is null and date>${T}-28 group by 1`,
   dias_com_questoes_14d: `select owner_id, count(distinct (created_at at time zone 'America/Sao_Paulo')::date) dias from public.question_attempts where created_at>now()-interval '14 days' group by 1`,

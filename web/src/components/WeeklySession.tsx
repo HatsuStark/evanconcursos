@@ -11,17 +11,15 @@ import { wholeThemeTitle } from '../../../shared/domain/parts.ts';
 import { ymd } from '../../../shared/domain/dates.ts';
 import { PRACTICE_MIN_PER_QUESTION } from '../../../shared/domain/scheduler.ts';
 import { useDueCounts } from '../lib/practice.ts';
-import { toggleTaskDone, useActivePlan, type SubjectRow } from '../lib/plans.ts';
+import { toggleTaskDone, type SubjectRow } from '../lib/plans.ts';
 import { nextQuestions, type Question } from '../lib/questions.ts';
 import { supabase } from '../lib/supabase.ts';
 import type { TheoryReview } from '../lib/theoryReviews.ts';
-import { useTutorConcepts } from '../lib/tutor.ts';
 import { fetchGuide, type GuideRow } from './GuidePanel.tsx';
 import { QuestionsPanel } from './QuestionsPanel.tsx';
 import { ReviewCards } from './ReviewCards.tsx';
 import { TheoryReviewCard } from './TheoryReviewCard.tsx';
 import { AudioReview } from './AudioReview.tsx';
-import { ThemeConcepts } from './ThemeConcepts.tsx';
 
 const ERROR_BATCH = 10, MAX_BATCHES = 8; // até 80 erros vencidos por sessão
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
@@ -58,16 +56,12 @@ async function loadSession(task: WeeklyTask) {
 type Phase = { at: 'intro' } | { at: 'theme'; i: number; part: 'cards' | 'errors' } | { at: 'practice' } | { at: 'closing' };
 
 // Revisão da semana guiada: um tema por vez (cartões da revisão curta, depois os erros dele), as questões da semana
-// (inéditas, dos temas já estudados, misturadas, sem tempo e com dicas) e no fim os erros soltos, os conceitos da Aula
-// guiada e os mnemônicos. Tudo por toque: nada para digitar. practiced: questões da semana já respondidas.
+// (inéditas, dos temas já estudados, misturadas, sem tempo e com dicas) e no fim os erros soltos e os
+// mnemônicos. Tudo por toque: nada para digitar. practiced: questões da semana já respondidas.
 export function WeeklySession({ task, subjects, practiced }: { task: WeeklyTask; subjects: SubjectRow[]; practiced: number }) {
   const qc = useQueryClient();
   const navigate = useNavigate();
   const session = useQuery({ queryKey: ['weekly-session', task.id], queryFn: () => loadSession(task), staleTime: Infinity, refetchOnMount: 'always', refetchOnWindowFocus: false });
-  const conceptRows = useTutorConcepts(task.plan_id).data ?? [];
-  const concepts = conceptRows.filter((c) => c.due_on && c.due_on <= ymd(new Date())).length;
-  const examDate = useActivePlan().data?.notice.exam_date ?? null;
-  const [conceptsOpen, setConceptsOpen] = useState<'closed' | 'open' | 'done'>('closed');
   const cards = useDueCounts(task.plan_id).data?.cards ?? 0;
   const [phase, setPhase] = useState<Phase>({ at: 'intro' });
   const [busy, setBusy] = useState(false);
@@ -92,7 +86,7 @@ export function WeeklySession({ task, subjects, practiced }: { task: WeeklyTask;
   }
 
   if (phase.at === 'intro') {
-    const empty = !n && !loose.length && !concepts && !cards && !practice;
+    const empty = !n && !loose.length && !cards && !practice;
     return (
       <div className="grid" style={{ gap: 12 }}>
       <div ref={top} className="glass card grid" style={{ gap: 14 }}>
@@ -116,7 +110,7 @@ export function WeeklySession({ task, subjects, practiced }: { task: WeeklyTask;
           </ol>
         )}
         <p className="muted small" style={{ margin: 0 }}>
-          Para cada tema: cartões da revisão curta e, em seguida, as questões que você errou nele.{practice ? ` Depois, ${task.goal_questions} questões inéditas misturando os temas desta semana com os que você já estudou, sem tempo e com dicas.` : ''} No fim, os outros erros{concepts ? ', os conceitos da Aula guiada' : ''}{cards ? ' e os mnemônicos' : ''}.
+          Para cada tema: cartões da revisão curta e, em seguida, as questões que você errou nele.{practice ? ` Depois, ${task.goal_questions} questões inéditas misturando os temas desta semana com os que você já estudou, sem tempo e com dicas.` : ''} No fim, os outros erros{cards ? ' e os mnemônicos' : ''}.
           {queue.deferredThemes + queue.deferredErrors > 0 && ` Para caber no tempo do bloco, ${[queue.deferredThemes && plural(queue.deferredThemes, 'tema', 'temas'), queue.deferredErrors && plural(queue.deferredErrors, 'erro', 'erros')].filter(Boolean).join(' e ')} ficam para a próxima semana.`}
         </p>
       </div>
@@ -182,15 +176,6 @@ export function WeeklySession({ task, subjects, practiced }: { task: WeeklyTask;
         </div>
       </div>
       {!!looseQs.length && <QuestionsPanel key="loose" source={{ kind: 'list', taskId: task.id, planId: task.plan_id, questions: looseQs }} />}
-      {conceptsOpen === 'open' ? (
-        <ThemeConcepts planId={task.plan_id} rows={conceptRows} examDate={examDate} hint="Perguntas novas sobre os conceitos das aulas guiadas"
-          next={{ label: 'Continuar', onClick: () => setConceptsOpen('done') }} />
-      ) : !!concepts && conceptsOpen === 'closed' && (
-        <div className="glass card material-row">
-          <div style={{ flex: 1, minWidth: 200 }}><div>Conceitos da Aula guiada</div><div className="muted small">{plural(concepts, 'conceito para revisar', 'conceitos para revisar')} · perguntas novas</div></div>
-          <button className="btn ghost sm" onClick={() => setConceptsOpen('open')}>Revisar</button>
-        </div>
-      )}
       {!!cards && (
         <div className="glass card material-row">
           <div style={{ flex: 1, minWidth: 200 }}><div>Mnemônicos</div><div className="muted small">{plural(cards, 'flashcard para rever', 'flashcards para rever')}</div></div>

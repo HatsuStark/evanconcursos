@@ -4,7 +4,7 @@ import { PILL_MINUTES, QUESTION_PAUSE, WORDS_PER_MINUTE, type AudioMode } from '
 import type { Selection } from './priority.ts';
 import type { ReviewPlan, ReviewScript } from './script.ts';
 
-export interface Material { id: string; themeId: string | null; kind: 'revisao' | 'apostila' | 'lei' | 'questao' | 'conceito'; title: string; text: string }
+export interface Material { id: string; themeId: string | null; kind: 'revisao' | 'apostila' | 'lei' | 'questao'; title: string; text: string }
 // mode: ausente nas revisões antigas (semanal). subject: matéria do bloco (pílulas).
 export interface PromptContext { banca: string; cargo: string; duration: number; selection: Selection; themeIds: Map<string, string>; materials: Material[]; mode?: AudioMode; subject?: string }
 

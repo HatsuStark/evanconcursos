@@ -39,7 +39,7 @@ console.log(`Tema: ${title} (${subject}) · revisão: ${review ? 'sim' : 'não'}
 const today = new Date().toISOString().slice(0, 10);
 const theme: ThemeInput = { id: 's1', title, subject, stage: 1, dueOn: today, studiedOn: today, lastResult: null, attempts: 0, wrong: 0, incidence: 2 };
 const selection = selectReview([theme], [], minutes, today);
-const materials = buildMaterials({ themes: [{ id: 'T1', title, minutes: selection.themes[0]!.minutes, guide: guideText(review?.content as GuideLike ?? null, full?.content as GuideLike ?? null), law: [] }], errors: [], concepts: [] });
+const materials = buildMaterials({ themes: [{ id: 'T1', title, minutes: selection.themes[0]!.minutes, guide: guideText(review?.content as GuideLike ?? null, full?.content as GuideLike ?? null), law: [] }], errors: [] });
 const ctx: PromptContext = { banca: 'VUNESP', cargo: '', duration: minutes, selection, themeIds: new Map([['s1', 'T1']]), materials };
 const ids = new Set(materials.map((m) => m.id));
 
