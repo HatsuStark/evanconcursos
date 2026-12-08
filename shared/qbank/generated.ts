@@ -187,7 +187,7 @@ Regras:
 - Enunciado autossuficiente: o candidato não vê a apostila nem os trechos de lei que você recebeu. Nunca escreva "segundo a apostila", "conforme o trecho" ou "de acordo com o texto fornecido"; cite a lei pelo nome, como a banca faz.${ce ? '' : '\n- Comando negativo ("INCORRETA", "EXCETO") em no máximo uma questão do lote, com a palavra em maiúsculas.'}
 Como chegar à dificuldade média a difícil:
 ${RECIPES[kind]}
-${styleBlock(style, ce, combine)}
+${kind === 'lei' ? styleBlock(style, ce, combine) : ''}
 - Alternativas de tamanho parecido; a correta não pode ser a mais longa nem a mais detalhada.
 - Variedade: antes de escrever, liste os pontos cobráveis das fontes (cada parágrafo, inciso, prazo, exceção, conceito, legitimado, consequência) e dê a cada questão do lote um ponto diferente, ainda não cobrado pelas questões já criadas. Duas questões nunca têm a mesma resposta certa. Se os pontos mais conhecidos já foram cobrados, vá aos menos óbvios em vez de repeti-los.
 - Varie também a forma: personagens, fatos, começo do enunciado e comando diferentes entre as questões e diferentes das já criadas. Os fatos do caso concreto têm de importar para a resposta; caso que é só moldura (some e a questão continua igual) vira pergunta direta.

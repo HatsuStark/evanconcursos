@@ -47,3 +47,10 @@ describe('molde da banca nas questões da IA', () => {
     expect(fixListPunctuation(['Frase um.', 'Frase dois.', 'Frase três.'])).toEqual(['Frase um.', 'Frase dois.', 'Frase três.']);
   });
 });
+
+describe('molde da banca fora de lei', () => {
+  it('tema de língua não recebe o molde de lei', () => {
+    const p = generatedPrompt({ banca: 'FGV', cargo: '', subject: 'Língua Portuguesa', title: 'Crase', keyword: '', law: [], format: 'multipla escolha', n: 5, avoid: [] });
+    expect(p).not.toMatch(/Município Alfa/);
+  });
+});
