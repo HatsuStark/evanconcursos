@@ -22,7 +22,7 @@ import { QuestionBody } from './QuestionBody.tsx';
 // lista já escolhida para a tarefa (as questões reais de um conceito da Aula guiada: contam na meta como as da tarefa).
 // mixed: questões da semana na revisão semanal e reforço sem sessão (temas já estudados, misturados; cada questão conta para o tema dela).
 export type Source = { kind: 'task'; taskId: string; planId: string; mixed?: boolean } | { kind: 'free'; filters: FreeFilters } | { kind: 'id'; qid: string } | { kind: 'review' }
-  | { kind: 'list'; taskId: string; planId: string; questions: Question[] };
+  | { kind: 'list'; taskId: string; planId: string; questions: Question[]; review?: boolean }; // review: respostas contam como revisão, fora da tarefa
 const taskOf = (s: Source) => (s.kind === 'task' || s.kind === 'list' ? s : null);
 
 const REASON: Record<string, string> = {
@@ -226,12 +226,14 @@ function QuestionCard({ q, number, st, source, single, isLast, onPatch, onPrev, 
     if (!st.chosen || st.result) return;
     setBusy('answer'); setError('');
     try {
-      const r = await answerQuestion(taskId, q.qid, st.chosen, source.kind === 'review' ? 'review' : taskOf(source) ? 'plan' : 'free', q.warmupOf ?? q.fromSession);
+      const asReview = source.kind === 'review' || (source.kind === 'list' && !!source.review);
+      const answerTask = asReview ? null : taskId;
+      const r = await answerQuestion(answerTask, q.qid, st.chosen, asReview ? 'review' : taskOf(source) ? 'plan' : 'free', q.warmupOf ?? q.fromSession);
       patch({ result: r, tab: 'explicacao' });
       // Na tarefa, a resposta entra direto nos dados da tela (meta e placar), sem buscar tudo de novo a cada questão.
-      const cached = taskId ? qc.getQueryData<StudyData>(['study', taskId]) : undefined;
-      if (taskId && cached) {
-        const attempt: Attempt = { id: `local-${q.qid}-${Date.now()}`, task_id: taskId, session_id: q.warmupOf ?? q.fromSession ?? cached.task.session_id, qid: q.qid, assunto: q.assunto, correct: r.correct, created_at: new Date().toISOString() };
+      const cached = answerTask ? qc.getQueryData<StudyData>(['study', answerTask]) : undefined;
+      if (answerTask && cached) {
+        const attempt: Attempt = { id: `local-${q.qid}-${Date.now()}`, task_id: answerTask, session_id: q.warmupOf ?? q.fromSession ?? cached.task.session_id, qid: q.qid, assunto: q.assunto, correct: r.correct, created_at: new Date().toISOString() };
         qc.setQueryData<StudyData>(['study', taskId], { ...cached, attempts: [attempt, ...cached.attempts] });
       } else void qc.invalidateQueries({ queryKey: ['study'] });
       void qc.invalidateQueries({ queryKey: ['study-activity'] });

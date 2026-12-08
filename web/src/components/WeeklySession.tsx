@@ -204,9 +204,10 @@ export function WeeklySession({ task, subjects, practiced }: { task: WeeklyTask;
 
 // Cartões da revisão curta do tema (a mesma do modo estudo) e, em seguida, um exercício por regra (pickExtra): certo ou
 // errado com as pegadinhas ou montar o esquema do tema. Sem cartões ou com falha, o registro simples e a apostila.
-// Também é o passo de cada tema na sessão da tela Revisões; `practice` (treino livre) não registra a revisão.
-export function ThemeCards({ review, next, practice, onFinish }: {
-  review: TheoryReview; next: { label: string; onClick: () => void }; practice?: boolean; onFinish?: (right: number, total: number) => void;
+// Também é o passo de cada tema na sessão da tela Revisões: `anyTime` registra a revisão a qualquer hora; `noExtra` pula o
+// exercício (o tema tem questões erradas para refazer em seguida).
+export function ThemeCards({ review, next, anyTime, noExtra, onFinish }: {
+  review: TheoryReview; next: { label: string; onClick: () => void }; anyTime?: boolean; noExtra?: boolean; onFinish?: (right: number, total: number) => void;
 }) {
   const [guide, setGuide] = useState<GuideRow | null>(null);
   const [error, setError] = useState('');
@@ -229,7 +230,7 @@ export function ThemeCards({ review, next, practice, onFinish }: {
   const deck = useMemo(() => schemeDeck(branches), [branches]);
   const openSheet = () => window.open(`/estudo/${review.task_id}?revisao=1`, '_blank', 'noopener');
   // Enquanto o certo ou errado carrega, conta como disponível (a tela espera); vazio, vale o esquema.
-  const extra = pickExtra(review.stage, { tf: tf === undefined || tf.length > 0, scheme: deck.length > 0 });
+  const extra = noExtra ? null : pickExtra(review.stage, { tf: tf === undefined || tf.length > 0, scheme: deck.length > 0 });
   const toExtra = { label: 'Exercício do tema', onClick: () => (extra ? setExtraOn(true) : next.onClick()) };
   const title = wholeThemeTitle(review.task.title);
 
@@ -237,11 +238,11 @@ export function ThemeCards({ review, next, practice, onFinish }: {
   if (extraOn && extra === 'tf') return tf ? <TrueFalseDrill items={tf} next={next} /> : <div className="glass card"><div className="spinner" /> <span className="muted small">Preparando o certo ou errado…</span></div>;
   if (extraOn && extra === 'scheme') return <SchemeSort title={title} branches={branches} deck={deck} next={next} />;
   const after = extra ? toExtra : next;
-  if (hasCards) return <ReviewCards taskId={review.task_id} title={title} sheet={sheet!} onShowSheet={openSheet} next={after} practice={practice} onFinish={onFinish} />;
+  if (hasCards) return <ReviewCards taskId={review.task_id} title={title} sheet={sheet!} onShowSheet={openSheet} next={after} anyTime={anyTime} onFinish={onFinish} />;
   return (
     <div className="grid" style={{ gap: 12 }}>
       {error && <p className="error" style={{ margin: 0 }}>{error}</p>}
-      {!practice && <TheoryReviewCard taskId={review.task_id} sessionId={review.session_id} />}
+      <TheoryReviewCard taskId={review.task_id} sessionId={review.session_id} anyTime={anyTime} />
       <div className="daily-review-head">
         <button className="btn ghost sm" onClick={openSheet}>Abrir a revisão curta</button>
         <button className="btn" onClick={after.onClick}>{after.label} <ChevronRight size={16} /></button>

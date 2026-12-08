@@ -22,20 +22,20 @@ const NAV = [
 export function Shell({ title, subtitle, actions, rail, focus, children }: {
   title: string; subtitle?: string; actions?: ReactNode; rail?: ReactNode; focus?: boolean; children: ReactNode;
 }) {
-  // Revisões: o número do que há para revisar hoje (a revisão da semana aberta conta mesmo vazia).
+  // Revisões: uma bolinha discreta quando há revisão sugerida para hoje (ou a revisão da semana aberta).
   const review = useReviewToday();
-  const pending = review.total || (review.weekly ? 1 : 0);
+  const suggested = review.total > 0 || !!review.weekly;
   return (
     <div className={'app' + (rail ? '' : ' no-rail') + (focus ? ' focus' : '')}>
       <nav className="sidebar" aria-label="Navegação principal">
         <div className="logo" aria-hidden>E</div>
         {NAV.map(({ to, label, icon: Icon, end }) => {
-          const count = to === '/revisoes' ? pending : 0;
-          const name = count ? `${label} (${count} para hoje)` : label;
+          const dot = to === '/revisoes' && suggested;
+          const name = dot ? `${label} (há revisão sugerida para hoje)` : label;
           return (
             <NavLink key={to} to={to} end={end} className={({ isActive }) => 'nav-item' + (isActive ? ' active' : '')} title={name} aria-label={name}>
               <Icon size={22} />
-              {!!count && <span className="nav-count" aria-hidden>{count > 99 ? '99+' : count}</span>}
+              {dot && <span className="nav-dot" aria-hidden />}
             </NavLink>
           );
         })}

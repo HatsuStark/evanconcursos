@@ -1,50 +1,52 @@
-import { ArrowLeft, CheckCircle2, SkipForward } from 'lucide-react';
+import { useQuery } from '@tanstack/react-query';
+import { ArrowLeft, CheckCircle2, ChevronRight, SkipForward } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Link, Navigate, useSearchParams } from 'react-router-dom';
 import { wholeThemeTitle } from '../../../shared/domain/parts.ts';
 import { trainingQueue } from '../../../shared/domain/theory-reviews.ts';
+import { QuestionsPanel } from '../components/QuestionsPanel.tsx';
 import { Shell } from '../components/Shell.tsx';
+import { ThemeConcepts } from '../components/ThemeConcepts.tsx';
 import { ThemeCards } from '../components/WeeklySession.tsx';
+import { themeErrors } from '../lib/practice.ts';
 import { useReviewToday } from '../lib/reviewToday.ts';
 import type { TheoryReview } from '../lib/theoryReviews.ts';
+import type { ConceptRow } from '../lib/tutor.ts';
 
-interface Step { review: TheoryReview; practice: boolean }
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+type Part = 'cards' | 'concepts' | 'errors';
+const PART_LABEL: Record<Part, string> = { cards: 'cartões', concepts: 'conceitos da aula', errors: 'questões que você errou' };
 
-// Sessão contínua da tela Revisões, em modo foco: um tema depois do outro (cartões e exercício do tema) e o placar no fim.
-// Sem parâmetro: a revisão de hoje (as regras de dailyReviews). ?treino=<matéria|todas>: treino livre, os temas mais fracos
-// primeiro, sem mexer na agenda. ?tema=<id da revisão>: um tema só (vale como revisão se estiver vencido; senão, treino).
+// Sessão da tela Revisões, em modo foco: um tema depois do outro e o placar no fim. Em cada tema: os cartões da revisão
+// curta, os conceitos da Aula guiada daquele tema e as questões que o aluno errou nele (sem os erros, o exercício do tema
+// entra no lugar). Toda revisão conta, a qualquer hora.
+// Sem parâmetro: as sugeridas para hoje (dailyReviews). ?materia=<id|todas>: os 5 temas mais fracos. ?tema=<id>: um tema.
 // A fila é montada uma vez, ao abrir: registrar uma revisão não a embaralha no meio.
 export function ReviewSessionPage() {
   const [params] = useSearchParams();
   const r = useReviewToday();
-  const [steps, setSteps] = useState<Step[] | null>(null);
+  const [steps, setSteps] = useState<TheoryReview[] | null>(null);
   const [i, setI] = useState(0);
   const scores = useRef(new Map<number, [number, number]>());
   const top = useRef<HTMLDivElement>(null);
-  const training = params.get('treino'), single = params.get('tema');
+  const subject = params.get('materia'), single = params.get('tema');
   const rows = r.reviews.data;
 
   useEffect(() => {
     if (steps || !rows || !r.active.data) return; // sem o plano, a revisão semanal ainda não é conhecida
-    if (single) {
-      const one = rows.find((x) => x.id === single);
-      setSteps(one ? [{ review: one, practice: !(one.status === 'pending' && one.due_on <= r.today) }] : []);
-    } else if (training) {
-      const mine = training === 'todas' ? rows : rows.filter((x) => x.task.subject_id === training);
-      setSteps(trainingQueue(mine, r.today).map((review) => ({ review, practice: true })));
-    } else setSteps(r.themes.map((review) => ({ review, practice: false })));
-  }, [rows, steps, single, training, r.today, r.themes, r.active.data]);
+    if (single) setSteps(rows.filter((x) => x.id === single));
+    else if (subject) setSteps(trainingQueue(subject === 'todas' ? rows : rows.filter((x) => x.task.subject_id === subject), r.today));
+    else setSteps(r.themes);
+  }, [rows, steps, single, subject, r.today, r.themes, r.active.data]);
   useEffect(() => { top.current?.scrollIntoView({ block: 'start', behavior: 'smooth' }); }, [i]);
 
   const back = <Link className="btn ghost sm" to="/revisoes"><ArrowLeft size={15} /> Revisões</Link>;
-  if (!single && !training && r.weekly) return <Navigate to={`/estudo/${r.weekly.id}`} replace />;
+  if (!single && !subject && r.weekly) return <Navigate to={`/estudo/${r.weekly.id}`} replace />;
   if (r.active.isLoading || !steps) return <Shell title="Revisão" focus actions={<div className="focus-bar">{back}</div>}><div className="spinner" /></Shell>;
 
-  const subjectName = (id: string | null) => r.active.data?.subjects.find((s) => s.id === id)?.name ?? '';
-  const isTraining = steps.length > 0 && steps.every((s) => s.practice);
+  const { plan, notice, subjects } = r.active.data!;
+  const subjectName = (id: string | null) => subjects.find((s) => s.id === id)?.name ?? '';
   const n = steps.length, step = steps[i];
-  const label = isTraining ? 'Treino livre' : 'Revisão de hoje';
 
   if (!n) {
     return (
@@ -64,34 +66,67 @@ export function ReviewSessionPage() {
       <Shell title="Revisão" focus actions={<div className="focus-bar">{back}</div>}>
         <div ref={top} className="glass card rv-end">
           <CheckCircle2 size={34} style={{ color: 'var(--lime)' }} />
-          <span className="rc-tag rc-cue">{isTraining ? 'Treino concluído' : 'Revisão de hoje concluída'}</span>
-          {sum[1] > 0 && <><div className="rc-score">{sum[0]}/{sum[1]}</div><p className="muted" style={{ margin: 0 }}>lembrados de cabeça</p></>}
-          <p className="muted" style={{ margin: 0 }}>{plural(n, 'tema', 'temas')}{isTraining ? ' treinados. A agenda das revisões não mudou.' : ' revisados. Cada um volta na data que apareceu no fim dos cartões.'}</p>
+          <span className="rc-tag rc-cue">Revisão concluída</span>
+          {sum[1] > 0 && <><div className="rc-score">{sum[0]}/{sum[1]}</div><p className="muted" style={{ margin: 0 }}>lembrados de cabeça nos cartões</p></>}
+          <p className="muted" style={{ margin: 0 }}>{plural(n, 'tema revisado', 'temas revisados')}. Cada um volta nas sugestões na data que apareceu no fim dos cartões.</p>
           <div className="rc-links">
             <Link className="btn" to="/revisoes">Voltar às revisões</Link>
-            {!isTraining && <Link className="btn ghost" to="/">Ir para o estudo do dia</Link>}
+            <Link className="btn ghost" to="/">Ir para o estudo do dia</Link>
           </div>
         </div>
       </Shell>
     );
   }
 
-  const nextLabel = i + 1 < n ? 'Próximo tema' : 'Ver resultado';
   return (
-    <Shell title="Revisão" focus actions={<div className="focus-bar">{back}<span className="focus-spacer" /><span className="faint small">{label}</span></div>}>
-      <div ref={top} className="grid rv-session" style={{ gap: 12 }}>
-        <div className="glass card weekly-head">
-          <div style={{ flex: 1, minWidth: 200 }}>
-            <div className="faint small">Tema {i + 1} de {n}{step.practice && !isTraining ? ' · treino' : ''}</div>
-            <strong>{wholeThemeTitle(step.review.task.title)}</strong>
-            <div className="muted small">{[subjectName(step.review.task.subject_id), step.review.status === 'done' ? 'revisões concluídas' : `revisão ${step.review.stage} de 3`].filter(Boolean).join(' · ')}</div>
-          </div>
-          {i + 1 < n && <button className="btn ghost sm" onClick={() => setI(i + 1)}><SkipForward size={15} /> Pular tema</button>}
-          <div className="bar" style={{ flexBasis: '100%' }}><span style={{ width: `${((i + 0.5) / n) * 100}%`, background: 'var(--lime)' }} /></div>
-        </div>
-        <ThemeCards key={step.review.id} review={step.review} practice={step.practice}
-          onFinish={(right, total) => scores.current.set(i, [right, total])} next={{ label: nextLabel, onClick: () => setI(i + 1) }} />
+    <Shell title="Revisão" focus actions={<div className="focus-bar">{back}</div>}>
+      <div ref={top} className="rv-session">
+        <ThemeStep key={step.id} review={step} index={i} total={n} subjectName={subjectName(step.task.subject_id)}
+          planId={plan.id} examDate={notice.exam_date} concepts={(r.conceptRows.data ?? []).filter((c) => c.task_id === step.task_id && c.due_on)}
+          onScore={(right, total) => scores.current.set(i, [right, total])} onNext={() => setI(i + 1)} />
       </div>
     </Shell>
+  );
+}
+
+// Um tema: cartões → conceitos da aula (se houver) → questões erradas (se houver) → próximo tema.
+function ThemeStep({ review, index, total, subjectName, planId, examDate, concepts, onScore, onNext }: {
+  review: TheoryReview; index: number; total: number; subjectName: string; planId: string; examDate: string | null; concepts: ConceptRow[];
+  onScore: (right: number, total: number) => void; onNext: () => void;
+}) {
+  const [part, setPart] = useState<Part>('cards');
+  const errs = useQuery({
+    queryKey: ['theme-errors', review.session_id], enabled: !!review.session_id, staleTime: Infinity, refetchOnWindowFocus: false,
+    queryFn: () => themeErrors(review.session_id!),
+  });
+  const errors = errs.data ?? [];
+  const order: Part[] = ['cards', ...(concepts.length ? ['concepts' as const] : []), ...(errors.length ? ['errors' as const] : [])];
+  const after = order[order.indexOf(part) + 1];
+  const endLabel = index + 1 < total ? 'Próximo tema' : 'Ver resultado';
+  const next = after
+    ? { label: after === 'concepts' ? `Conceitos da aula (${Math.min(concepts.length, 3)})` : `Questões que você errou (${errors.length})`, onClick: () => setPart(after) }
+    : { label: endLabel, onClick: onNext };
+  const step = order.indexOf(part);
+
+  return (
+    <div className="grid" style={{ gap: 12 }}>
+      <div className="glass card weekly-head">
+        <div style={{ flex: 1, minWidth: 200 }}>
+          <div className="faint small">Tema {index + 1} de {total} · {PART_LABEL[part]}</div>
+          <strong>{wholeThemeTitle(review.task.title)}</strong>
+          <div className="muted small">{subjectName}</div>
+        </div>
+        <button className="btn ghost sm" onClick={onNext}><SkipForward size={15} /> {index + 1 < total ? 'Pular tema' : 'Encerrar'}</button>
+        <div className="bar" style={{ flexBasis: '100%' }}><span style={{ width: `${((index + (step + 0.5) / order.length) / total) * 100}%`, background: 'var(--lime)' }} /></div>
+      </div>
+      {part === 'cards' && <ThemeCards review={review} anyTime noExtra={errors.length > 0} onFinish={onScore} next={next} />}
+      {part === 'concepts' && <ThemeConcepts planId={planId} taskId={review.task_id} rows={concepts} examDate={examDate} next={next} />}
+      {part === 'errors' && (
+        <>
+          <QuestionsPanel source={{ kind: 'list', taskId: review.task_id, planId, questions: errors, review: true }} />
+          <button className="btn" style={{ justifySelf: 'start' }} onClick={next.onClick}>{next.label} <ChevronRight size={16} /></button>
+        </>
+      )}
+    </div>
   );
 }

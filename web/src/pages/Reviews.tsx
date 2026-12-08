@@ -1,4 +1,4 @@
-import { BookX, ChevronDown, Dumbbell, Headphones, Layers, Lightbulb, Play, RotateCcw } from 'lucide-react';
+import { BookX, ChevronDown, Headphones, Layers, Lightbulb, Play, RotateCcw } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { wholeThemeTitle } from '../../../shared/domain/parts.ts';
 import { groupReviews, memoryStrength, strengthLabel, upcomingDays } from '../../../shared/domain/theory-reviews.ts';
@@ -13,9 +13,15 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
 const strengthColor = (s: number) => (s >= 70 ? 'var(--lime)' : s >= 40 ? 'var(--cyan)' : 'var(--orange)');
 const avg = (xs: number[]) => (xs.length ? Math.round(xs.reduce((a, b) => a + b, 0) / xs.length) : 0);
 const shortDate = (d: string) => new Date(`${d}T12:00:00`).toLocaleDateString('pt-BR', { day: 'numeric', month: 'short' });
+const DAY = 864e5;
+const ago = (iso: string, today: string) => {
+  const n = Math.round((new Date(`${today}T12:00:00`).getTime() - new Date(`${iso.slice(0, 10)}T12:00:00`).getTime()) / DAY);
+  return n <= 0 ? 'revisado hoje' : n === 1 ? 'revisado ontem' : `revisado há ${n} dias`;
+};
 
-// Tela Revisões: a revisão de hoje no topo (um botão abre a sessão contínua), os próximos dias, os atalhos de erros,
-// flashcards, conceitos e áudios, e os temas por matéria, da mais fraca para a mais forte, com treino livre.
+// Tela Revisões: as sugeridas para hoje no topo (um botão abre a sessão), os próximos dias, os atalhos de erros, flashcards,
+// conceitos e áudios, e os temas por matéria, da mais fraca para a mais forte. Livre: qualquer tema, a qualquer hora, e a
+// revisão sempre conta; a agenda só sugere (sem "vencido" nem "atrasado").
 export function ReviewsPage() {
   const r = useReviewToday();
   const subtitle = 'Tudo o que você revisa, num lugar só.';
@@ -35,7 +41,7 @@ export function ReviewsPage() {
   // Matérias com temas, da mais fraca para a mais forte; dentro, os temas na mesma ordem.
   const bySubject = subjects.map((s, index) => {
     const mine = rows.filter((x) => x.task.subject_id === s.id).sort((a, b) => strength(a) - strength(b) || a.due_on.localeCompare(b.due_on));
-    return { s, index, mine, score: avg(mine.map(strength)), due: mine.filter((x) => x.status === 'pending' && x.due_on <= t0).length };
+    return { s, index, mine, score: avg(mine.map(strength)), suggested: mine.filter((x) => x.status === 'pending' && x.due_on <= t0).length };
   }).filter((x) => x.mine.length).sort((a, b) => a.score - b.score);
 
   const hero = r.weekly ? (
@@ -43,19 +49,19 @@ export function ReviewsPage() {
       <div className="rv-hero-main">
         <span className="badge lime">Revisão da semana</span>
         <h2>{r.total ? [r.themes.length && plural(r.themes.length, 'tema', 'temas'), r.nErrors && plural(r.nErrors, 'erro', 'erros'), r.nCards && plural(r.nCards, 'flashcard', 'flashcards'), r.nConcepts && plural(r.nConcepts, 'conceito', 'conceitos')].filter(Boolean).join(' · ') : 'Nada vencido nesta semana'}</h2>
-        <p className="muted">Guiada, um tema por vez: cartões, erros do tema e as questões da semana{r.weekly.date < t0 ? ` · pendente desde ${fmtDate(r.weekly.date)}` : ''}.</p>
+        <p className="muted">Guiada, um tema por vez: cartões, erros do tema e as questões da semana.</p>
       </div>
       <Link className="btn rv-start" to={`/estudo/${r.weekly.id}`}><Play size={18} /> Começar{r.total ? ` · ~${r.minutes} min` : ''}</Link>
     </div>
   ) : r.themes.length ? (
     <div className="glass rv-hero">
       <div className="rv-hero-main">
-        <span className="badge orange">Revisão de hoje</span>
-        <h2>{plural(r.themes.length, 'tema', 'temas')} · cerca de {Math.max(1, r.themes.length * 4)} min</h2>
+        <span className="badge lime">Sugeridas para hoje</span>
+        <h2>{plural(r.themes.length, 'tema', 'temas')} · cerca de {Math.max(1, r.themes.length * 6)} min</h2>
         <div className="rv-chips">
           {r.themes.map((x) => <span key={x.id} className="rv-chip"><i style={{ background: strengthColor(strength(x)) }} />{wholeThemeTitle(x.task.title)}</span>)}
         </div>
-        {r.deferred > 0 && <p className="faint small">{plural(r.deferred, 'tema fica', 'temas ficam')} para a revisão da semana{r.nextWeekly ? ` (${fmtDate(r.nextWeekly)})` : ''}, para não acumular.</p>}
+        <p className="faint small">Em cada tema: cartões, os conceitos da aula e as questões que você errou nele. Quer outro tema? Escolha abaixo, por matéria.</p>
       </div>
       <Link className="btn rv-start" to="/revisoes/sessao"><Play size={18} /> Começar</Link>
     </div>
@@ -63,10 +69,10 @@ export function ReviewsPage() {
     <div className="glass rv-hero">
       <div className="rv-hero-main">
         <span className="badge lime">Em dia</span>
-        <h2>Nada para revisar hoje</h2>
-        <p className="muted">{nextDue ? `Próxima revisão: ${fmtDate(nextDue)}.` : rows.length ? 'Nenhuma revisão programada.' : 'Concluir uma sessão de teoria agenda a primeira revisão do tema.'}{rows.length ? ' Quer reforçar? Treine os temas mais fracos.' : ''}</p>
+        <h2>Nenhuma sugestão para hoje</h2>
+        <p className="muted">{rows.length ? `Revise quando quiser: comece pelos temas mais fracos ou escolha um abaixo.${nextDue ? ` Próxima sugestão: ${fmtDate(nextDue)}.` : ''}` : 'Concluir uma sessão de teoria coloca o tema aqui.'}</p>
       </div>
-      {!!rows.length && <Link className="btn ghost rv-start" to="/revisoes/sessao?treino=todas"><Dumbbell size={18} /> Treinar os mais fracos</Link>}
+      {!!rows.length && <Link className="btn rv-start" to="/revisoes/sessao?materia=todas"><Play size={18} /> Revisar os mais fracos</Link>}
     </div>
   );
 
@@ -83,11 +89,11 @@ export function ReviewsPage() {
         <strong>{rows.length ? `${overall}%` : '—'}</strong><span>{rows.length ? strengthLabel(overall).toLowerCase() : 'sem temas'}</span>
       </div>
       <div className="stats" style={{ marginTop: 14 }}>
-        <div className="stat"><strong style={{ color: 'var(--orange)' }}>{g.overdue.length + g.today.length}</strong><span>vencidas</span></div>
-        <div className="stat"><strong style={{ color: 'var(--cyan)' }}>{g.scheduled.length}</strong><span>programadas</span></div>
-        <div className="stat"><strong style={{ color: 'var(--lime)' }}>{g.finished.length}</strong><span>concluídas</span></div>
+        <div className="stat"><strong style={{ color: 'var(--cyan)' }}>{rows.length}</strong><span>temas</span></div>
+        <div className="stat"><strong style={{ color: 'var(--lime)' }}>{rows.reduce((a, x) => a + x.reviews, 0)}</strong><span>revisões feitas</span></div>
+        <div className="stat"><strong style={{ color: 'var(--violet)' }}>{g.finished.length}</strong><span>consolidados</span></div>
       </div>
-      <p className="faint small">Cada tema volta em 1, 7 e 30 dias. A força sobe a cada revisão em que você lembra e cai quando esquece ou atrasa.</p>
+      <p className="faint small">Revise qualquer tema quando quiser: toda revisão conta. As sugestões seguem 1, 7 e 30 dias. A força sobe quando você lembra e cai quando esquece ou passa muito tempo sem rever.</p>
       {!!conceptRows.length && (
         <>
           <h3 style={{ marginTop: 18 }}>Conceitos (Aula guiada)</h3>
@@ -105,7 +111,7 @@ export function ReviewsPage() {
     <Shell title="Revisões" subtitle={subtitle} rail={rail}>
       {hero}
 
-      <div className="rv-week" aria-label="Revisões dos próximos 7 dias">
+      <div className="rv-week" aria-label="Sugestões dos próximos 7 dias">
         {week.map((d) => (
           <div key={d.day} className={'rv-day' + (weeklyDays.has(d.day) ? ' weekly' : '')} title={weeklyDays.has(d.day) ? 'Revisão da semana' : undefined}>
             <span className="faint small">{new Date(`${d.day}T12:00:00`).toLocaleDateString('pt-BR', { weekday: 'short' }).replace('.', '')}</span>
@@ -120,7 +126,7 @@ export function ReviewsPage() {
           <Link key={to} to={to} className="glass rv-tile">
             <Icon size={20} style={{ color }} />
             <strong>{title}</strong>
-            <span className="muted small">{n ? plural(n, unit[0], unit[1]) : 'nada vencido'}{n && r.mode === 'daily' ? ' · na revisão da semana' : ''}</span>
+            <span className="muted small">{n ? `${plural(n, unit[0], unit[1])} hoje` : 'abrir'}</span>
           </Link>
         ))}
         <Link to="/audios" className="glass rv-tile">
@@ -132,11 +138,11 @@ export function ReviewsPage() {
 
       <div className="section-title">
         <h2>Por matéria</h2>
-        {!!rows.length && <Link className="btn ghost sm" to="/revisoes/sessao?treino=todas"><Dumbbell size={15} /> Treinar os mais fracos</Link>}
+        {!!rows.length && <Link className="btn ghost sm" to="/revisoes/sessao?materia=todas"><Play size={15} /> Revisar os mais fracos</Link>}
       </div>
       {!bySubject.length && <div className="glass card muted">Nenhum tema ainda. Concluir uma sessão de teoria agenda a primeira revisão.</div>}
       <div className="grid" style={{ gap: 12 }}>
-        {bySubject.map(({ s, index, mine, score, due }) => (
+        {bySubject.map(({ s, index, mine, score, suggested }) => (
           <details key={s.id} className="glass lesson-group rv-subject" name="review-subjects">
             <summary>
               <SubjectIcon name={s.name} index={index} style={{ width: 38, height: 38 }} />
@@ -144,16 +150,16 @@ export function ReviewsPage() {
                 <div className="rv-subject-name">{s.name}</div>
                 <div className="bar" style={{ marginTop: 6 }}><span style={{ width: `${Math.max(score, 3)}%`, background: strengthColor(score) }} /></div>
                 <div className="muted small" style={{ marginTop: 6 }}>
-                  {plural(mine.length, 'tema', 'temas')} · memória {strengthLabel(score).toLowerCase()} ({score}%){due ? ` · ${plural(due, 'vencido', 'vencidos')}` : ''}
+                  {plural(mine.length, 'tema', 'temas')} · memória {strengthLabel(score).toLowerCase()} ({score}%){suggested ? ` · ${plural(suggested, 'sugerido', 'sugeridos')} hoje` : ''}
                 </div>
               </div>
               <ChevronDown size={16} className="lesson-chevron" />
             </summary>
             <div className="rv-themes">
-              <Link className="btn ghost sm" style={{ justifySelf: 'start' }} to={`/revisoes/sessao?treino=${s.id}`}><Dumbbell size={15} /> Treinar esta matéria</Link>
+              <Link className="btn ghost sm" style={{ justifySelf: 'start' }} to={`/revisoes/sessao?materia=${s.id}`}><Play size={15} /> Revisar os mais fracos desta matéria</Link>
               {mine.map((x) => {
                 const st = strength(x), isDue = x.status === 'pending' && x.due_on <= t0;
-                const when = x.status === 'done' ? 'revisões concluídas' : isDue ? (x.due_on < t0 ? `atrasada desde ${fmtDate(x.due_on)}` : 'vence hoje') : `revisão ${x.stage} de 3 em ${fmtDate(x.due_on)}`;
+                const when = [isDue ? 'boa hora para revisar' : x.status === 'done' ? 'consolidado' : '', x.last_reviewed_at ? ago(x.last_reviewed_at, t0) : 'ainda sem revisão'].filter(Boolean).join(' · ');
                 return (
                   <div key={x.id} className="rv-theme">
                     <span className="rv-meter" title={`Memória ${strengthLabel(st).toLowerCase()}`}><i style={{ height: `${st}%`, background: strengthColor(st) }} /></span>
@@ -161,9 +167,7 @@ export function ReviewsPage() {
                       <div>{wholeThemeTitle(x.task.title)}</div>
                       <div className="muted small">{[when, x.last_result && `última: ${RESULT_LABEL[x.last_result]}`].filter(Boolean).join(' · ')}</div>
                     </div>
-                    {isDue
-                      ? <Link className="btn sm" to={`/revisoes/sessao?tema=${x.id}`}><RotateCcw size={14} /> Revisar</Link>
-                      : <Link className="btn ghost sm" to={`/revisoes/sessao?tema=${x.id}`} title="Treino livre: não muda a agenda">Treinar</Link>}
+                    <Link className={isDue ? 'btn sm' : 'btn ghost sm'} to={`/revisoes/sessao?tema=${x.id}`}><RotateCcw size={14} /> Revisar</Link>
                   </div>
                 );
               })}

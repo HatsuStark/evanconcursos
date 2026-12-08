@@ -60,10 +60,11 @@ update public.tasks set done_at = null where id = 'b5000000-0000-4000-8000-00000
 select is((select count(*) from public.theory_reviews), 0::bigint, 'desfazer apaga a revisão não feita');
 update public.tasks set done_at = now() where id = 'b5000000-0000-4000-8000-000000000001';
 
--- Só o backend grava; não adianta responder antes da hora
+-- Só o backend grava; revisar antes da data conta (revisão livre)
 select throws_ok($$update public.theory_reviews set stage = 3$$, '42501', null, 'estudante não altera direto');
 select throws_ok($$select public.theory_review_due('b2000000-0000-4000-8000-000000000001', 1)$$, '42501', null, 'função interna não é pública');
-select throws_ok($$select public.theory_review_answer((select id from public.theory_reviews limit 1), 'lembrei')$$, 'P0001', null, 'não responde antes da data');
+select is(public.theory_review_answer((select id from public.theory_reviews limit 1), 'parcial'), pg_temp.today() + 1, 'antes da data também conta: parcial repete 1 dia a partir de hoje');
+select is((select reviews from public.theory_reviews), 1, 'a revisão antecipada foi registrada');
 
 -- Avançar, repetir e voltar
 reset role;
@@ -85,7 +86,10 @@ select is((select count(*) from public.theory_reviews), 1::bigint, 'desfazer nã
 reset role; update public.theory_reviews set stage = 3, due_on = pg_temp.today(); select pg_temp.as_user('00000000-0000-4000-8000-0000000000ac');
 select is(public.theory_review_answer((select id from public.theory_reviews limit 1), 'lembrei'), null::date, 'lembrei na etapa 3 encerra');
 select is((select status from public.theory_reviews), 'done', 'tema encerrado');
-select throws_ok($$select public.theory_review_answer((select id from public.theory_reviews limit 1), 'lembrei')$$, 'P0001', null, 'tema encerrado não responde de novo');
+select is(public.theory_review_answer((select id from public.theory_reviews limit 1), 'lembrei'), null::date, 'tema encerrado: lembrei só registra');
+select is((select status from public.theory_reviews), 'done', 'continua encerrado');
+select is(public.theory_review_answer((select id from public.theory_reviews limit 1), 'esqueci'), pg_temp.today() + 1, 'tema encerrado: esqueci reabre para amanhã');
+select is((select stage || status from public.theory_reviews), '1pending', 'reaberto na etapa 1');
 
 -- Prova perto
 update public.tasks set done_at = now() where id = 'b5000000-0000-4000-8000-000000000002';

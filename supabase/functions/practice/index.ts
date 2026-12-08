@@ -3,6 +3,8 @@
 //   {action:'search', filters:{materia, assuntos?: string[] (qualquer um; ou assunto), banca?, ano?, dificuldade?, orgao?, cargo?, tipo?, onlyNew?, fonte?}, count}
 //   {action:'by_id', qid}              → uma questão pelo id da API (do cache, se já veio; sem gabarito)
 //   {action:'review', count}           → questões do caderno de erros que vencem hoje (do cache, sem créditos)
+//   {action:'theme_errors', sessionId} → até 5 questões erradas (ou acertadas com dica) da sessão de estudo, ainda no caderno
+//                                         de erros, as mais erradas primeiro, sem olhar a data (do cache, sem créditos)
 //   {action:'simulado_coverage', planId, size?} → quanto do edital já foi estudado e o escopo recomendado
 //   {action:'simulado_create', kind:'concurso'|'custom', planId?, taskId?, size?, scope?: 'estudado'|'edital', subjects?, banca?, tipo?, timed, minutes?}
 //   {action:'simulado_get', id} · {action:'simulado_finish', id}
@@ -206,6 +208,23 @@ Deno.serve(async (req) => {
       const { data: qs } = qids.length ? await admin.from('qbank_questions').select('qid, payload').in('qid', qids) : { data: [] };
       const byId = new Map((qs ?? []).map((q) => [q.qid, q.payload as PublicQuestion]));
       return json(200, { questions: await withStatus(admin, auth.user.id, qids.map((id) => byId.get(id)).filter((q): q is PublicQuestion => !!q)), stages: Object.fromEntries((due ?? []).map((d) => [d.qid, { stage: d.stage, wrong: d.wrong_count }])) });
+    }
+
+    // Erros de um tema, para a revisão do tema na tela Revisões: a sessão da última tentativa errada liga a questão ao tema.
+    if (body.action === 'theme_errors') {
+      const sessionId = str(body.sessionId, 40);
+      const plan = await activePlan(admin, auth.user.id);
+      if (!plan || !/^[\w-]+$/.test(sessionId)) return json(200, { questions: [] });
+      const { data: att } = await admin.from('question_attempts').select('qid').eq('owner_id', auth.user.id).eq('plan_id', plan).eq('session_id', sessionId)
+        .or('correct.eq.false,hint_level.gt.0').limit(500);
+      const seen = [...new Set((att ?? []).map((a) => a.qid as string))];
+      if (!seen.length) return json(200, { questions: [] });
+      const { data: book } = await admin.from('error_book').select('qid, wrong_count').eq('owner_id', auth.user.id).eq('plan_id', plan).eq('resolved', false)
+        .in('qid', seen).order('wrong_count', { ascending: false }).limit(5);
+      const qids = (book ?? []).map((b) => b.qid as string);
+      const { data: qs } = qids.length ? await admin.from('qbank_questions').select('qid, payload').in('qid', qids) : { data: [] };
+      const byId = new Map((qs ?? []).map((q) => [q.qid, q.payload as PublicQuestion]));
+      return json(200, { questions: await withStatus(admin, auth.user.id, qids.map((id) => byId.get(id)).filter((q): q is PublicQuestion => !!q)) });
     }
 
     if (body.action === 'simulado_coverage') {

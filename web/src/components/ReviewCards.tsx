@@ -19,14 +19,14 @@ const Blanked = ({ text }: { text: string }) => <>{text.split(CLOZE_BLANK).map((
 // Revisão curta em cartões: um por vez, com a resposta escondida nos de recordação. No fim, placar e o resultado da
 // revisão de teoria já sugerido.
 // `next`: na revisão da semana, o passo seguinte (erros do tema ou próximo tema), no lugar das questões do tema.
-// `practice`: treino livre; não registra a revisão nem muda o que os cartões lembram (a agenda fica como está).
+// `anyTime`: revisão livre (tela Revisões); registra a revisão do tema mesmo antes da data ou já encerrado.
 // `onFinish`: lembrados de cabeça e total, ao terminar o baralho (para o placar da sessão).
-export function ReviewCards({ taskId, title, sheet, onShowSheet, onGoQuestions, next, practice, onFinish }: {
+export function ReviewCards({ taskId, title, sheet, onShowSheet, onGoQuestions, next, anyTime, onFinish }: {
   taskId: string; title: string; sheet: ReviewSheet; onShowSheet: () => void; onGoQuestions?: () => void; next?: { label: string; onClick: () => void };
-  practice?: boolean; onFinish?: (right: number, total: number) => void;
+  anyTime?: boolean; onFinish?: (right: number, total: number) => void;
 }) {
   const qc = useQueryClient();
-  const due = useTaskTheoryReview(taskId);
+  const due = useTaskTheoryReview(taskId, anyTime);
   // Memória do banco (o que já sabe, o que não lembrou, o que já leu). O baralho é montado ao carregar e ao recomeçar;
   // gravar a memória no fim não troca os cartões na tela.
   const memory = useRef<ReviewMemory | null>(null);
@@ -63,7 +63,7 @@ export function ReviewCards({ taskId, title, sheet, onShowSheet, onGoQuestions, 
       missed: vals.filter((v) => v === 'again').length, durationS: (Date.now() - started.current) / 1000, completed: finished,
     });
     if (finished) onFinish?.(asks.filter((x) => next[x.id] === 'know').length, asks.length);
-    if (finished && memory.current && !practice) {
+    if (finished && memory.current) {
       memory.current = rememberAnswers(memory.current, next, deck!.restarted);
       void saveReviewMemory(taskId, memory.current).catch(() => {});
     }
@@ -162,16 +162,15 @@ export function ReviewCards({ taskId, title, sheet, onShowSheet, onGoQuestions, 
       {done && (
         <div className="rc-stage">
           <div className="rc-card rc-end">
-            <span className="rc-tag rc-cue">{practice ? 'Treino concluído' : 'Revisão concluída'}</span>
+            <span className="rc-tag rc-cue">Revisão concluída</span>
             {asks.length ? <><div className="rc-score">{right}/{asks.length}</div><p className="muted">lembrados de cabeça · {minutes} min</p></> : <p className="muted">Leitura concluída · {minutes} min</p>}
             {asks.some((x) => answers[x.id] === 'again') && <>
               <p className="small muted" style={{ margin: 0 }}>Vão aparecer primeiro na próxima vez:</p>
               <ul className="rc-miss">{asks.filter((x) => answers[x.id] === 'again').map((x) => <li key={x.id}><Marked text={x.type === 'mnemo' ? `${x.mnemonic}: ${x.back ?? ''}` : x.back ?? ''} /></li>)}</ul>
             </>}
-            {practice && <p className="small muted" style={{ margin: 0 }}>Treino livre: a agenda das revisões não muda.</p>}
-            {due.data && !saved && !practice && (
+            {due.data && !saved && (
               <div className="rc-verdict">
-                <span className="small">Como foi esta revisão ({due.data.stage} de 3)?</span>
+                <span className="small">{due.data.status === 'done' ? 'Como foi esta revisão?' : `Como foi esta revisão (${due.data.stage} de 3)?`}</span>
                 <div className="segmented">{VERDICTS.map((x) => <button key={x.v} className={(verdict ?? suggested) === x.v ? 'on' : ''} onClick={() => setVerdict(x.v)}>{x.label}</button>)}</div>
                 <button className="btn sm" disabled={busy} onClick={register}>{busy ? <><span className="spinner" /> Registrando…</> : 'Registrar revisão'}</button>
                 {error && <p className="error" style={{ margin: 0 }}>{error}</p>}
@@ -179,7 +178,7 @@ export function ReviewCards({ taskId, title, sheet, onShowSheet, onGoQuestions, 
             )}
             {saved && <p className="rc-saved"><RotateCcw size={15} /> {saved.next ? `Revisão registrada. Este tema volta em ${fmtDate(saved.next)}.` : 'Revisões deste tema concluídas.'}</p>}
             <div className="rc-links">
-              {next ? <button className="btn" disabled={!!due.data && !saved && !practice} title={due.data && !saved && !practice ? 'Registre a revisão primeiro' : undefined} onClick={next.onClick}>{next.label}</button>
+              {next ? <button className="btn" disabled={!!due.data && !saved} title={due.data && !saved ? 'Registre a revisão primeiro' : undefined} onClick={next.onClick}>{next.label}</button>
                 : onGoQuestions && <button className="btn" onClick={onGoQuestions}><ListChecks size={16} /> Fazer questões do tema</button>}
               <button className="link-btn" onClick={restart}>Revisar de novo</button>
             </div>

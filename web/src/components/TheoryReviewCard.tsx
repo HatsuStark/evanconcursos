@@ -13,9 +13,9 @@ const ANSWERS: { result: ReviewResult; label: string }[] = [
 
 // Modo estudo: aparece quando o tema da tarefa está na data de revisão. Tema em partes: a revisão é do tema inteiro,
 // com as outras partes à mão para reler.
-export function TheoryReviewCard({ taskId, sessionId }: { taskId: string; sessionId?: string | null }) {
+export function TheoryReviewCard({ taskId, sessionId, anyTime }: { taskId: string; sessionId?: string | null; anyTime?: boolean }) {
   const qc = useQueryClient();
-  const review = useTaskTheoryReview(taskId);
+  const review = useTaskTheoryReview(taskId, anyTime);
   const parts = useThemeParts(sessionId, !!review.data);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');

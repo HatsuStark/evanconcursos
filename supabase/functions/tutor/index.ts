@@ -258,12 +258,16 @@ async function grade(auth: Auth, admin: Admin, body: Record<string, unknown>) {
 
 interface ConceptRow { concept_key: string; name: string; essence: string; base: string; context: { subject?: string; banca?: string } | null; level: Level; lapses: number; due_on: string | null; recent: string[] }
 
-async function review(auth: Auth, admin: Admin, planId: string) {
+// taskId: os conceitos da aula daquele tema (até THEME_CONCEPTS, os que pedem mais atenção), sem olhar a data: é a
+// revisão do tema na tela Revisões, que o estudante faz quando quiser.
+const THEME_CONCEPTS = 3;
+async function review(auth: Auth, admin: Admin, planId: string, taskId: string | null = null) {
   const today = new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 10); // dia de Brasília
-  const { data: rows, error } = await auth.client.from('tutor_concepts').select('concept_key, name, essence, base, context, level, lapses, due_on, recent')
-    .eq('plan_id', planId).lte('due_on', today).limit(500);
+  let query = auth.client.from('tutor_concepts').select('concept_key, name, essence, base, context, level, lapses, due_on, recent').eq('plan_id', planId);
+  query = taskId ? query.eq('task_id', taskId).not('due_on', 'is', null) : query.lte('due_on', today);
+  const { data: rows, error } = await query.limit(500);
   if (error) throw new Error(error.message);
-  const due = dueConcepts((rows ?? []) as ConceptRow[], today);
+  const due = taskId ? dueConcepts((rows ?? []) as ConceptRow[], '9999-12-31', THEME_CONCEPTS) : dueConcepts((rows ?? []) as ConceptRow[], today);
   if (!due.length) return json(200, { questions: [], concepts: [] });
   const subject = due[0]!.context?.subject ?? '';
   // Lei seca dos dispositivos que fundamentam os conceitos (os mesmos trechos que a aula usou).
@@ -392,7 +396,7 @@ Deno.serve(async (req) => {
   const admin = adminClient();
   try {
     if (body.action === 'grade') return await grade(auth, admin, body);
-    if (body.action === 'review') return await review(auth, admin, String(body.planId ?? ''));
+    if (body.action === 'review') return await review(auth, admin, String(body.planId ?? ''), body.taskId ? String(body.taskId) : null);
     if (body.action === 'report') return await report(auth, admin, body);
     if (body.action === 'practice') return await practice(auth, admin, body);
     return await lesson(auth, admin, body);

@@ -1157,14 +1157,10 @@ details.card summary { cursor: pointer; font-weight: 600; }
 .audio-alt:disabled { cursor: default; }
 
 /* ---------- Tela Revisões ---------- */
-.nav-count {
-  position: absolute; top: 4px; right: 2px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 99px;
-  display: grid; place-items: center; font-size: 11px; font-weight: 700; line-height: 1;
-  background: var(--orange); color: var(--on-accent);
-}
+.nav-dot { position: absolute; top: 9px; right: 9px; width: 8px; height: 8px; border-radius: 50%; background: var(--lime); box-shadow: 0 0 0 2px var(--chrome); }
 .rv-hero {
   display: flex; align-items: center; gap: 20px; flex-wrap: wrap; padding: 24px;
-  border-left: 3px solid var(--orange); background: linear-gradient(120deg, color-mix(in srgb, var(--orange) 8%, transparent), transparent 60%);
+  border-left: 3px solid var(--lime); background: linear-gradient(120deg, color-mix(in srgb, var(--lime) 7%, transparent), transparent 60%);
 }
 .rv-hero-main { flex: 1; min-width: 240px; display: grid; gap: 8px; justify-items: start; }
 .rv-hero-main h2 { margin: 4px 0 0; font-size: 24px; }
@@ -1203,5 +1199,5 @@ details.card summary { cursor: pointer; font-weight: 600; }
   .rv-day { padding: 8px 2px; }
   .rv-day strong { font-size: 17px; }
   .rv-start { width: 100%; justify-content: center; }
-  .nav-count { top: 2px; right: -2px; }
+  .nav-dot { top: 6px; right: 4px; }
 }

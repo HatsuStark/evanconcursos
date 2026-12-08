@@ -22,13 +22,16 @@ export const useTheoryReviews = (planId: string | undefined) => useQuery({
   },
 });
 
-// Revisão vencida desta tarefa, se houver.
-export const useTaskTheoryReview = (taskId: string) => useQuery({
-  queryKey: ['theory-reviews', 'task', taskId],
+// Revisão vencida desta tarefa, se houver. anyTime: a revisão do tema em qualquer situação (revisão livre, que sempre
+// conta; tema encerrado também).
+export const useTaskTheoryReview = (taskId: string, anyTime = false) => useQuery({
+  queryKey: ['theory-reviews', 'task', taskId, anyTime],
   queryFn: async () => {
-    const { data, error } = await supabase.from('theory_reviews').select('id, stage').eq('task_id', taskId).eq('status', 'pending').lte('due_on', ymd(new Date())).maybeSingle();
+    let q = supabase.from('theory_reviews').select('id, stage, status').eq('task_id', taskId);
+    if (!anyTime) q = q.eq('status', 'pending').lte('due_on', ymd(new Date()));
+    const { data, error } = await q.limit(1).maybeSingle();
     if (error) throw new Error(error.message);
-    return data as { id: string; stage: number } | null;
+    return data as { id: string; stage: number; status: string } | null;
   },
 });
 

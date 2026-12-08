@@ -40,6 +40,8 @@ export function useDebounced<T>(v: T, ms = 350) {
 // exclude: questões já na tela, para não voltarem no próximo lote.
 export const searchFree = (filters: FreeFilters, count = 10, exclude: string[] = []) => practice<{ questions: Question[]; reason: string | null }>({ action: 'search', filters, count, exclude });
 export const questionById = (qid: string) => practice<{ questions: Question[]; reason: string | null }>({ action: 'by_id', qid });
+// Erros de um tema (sessão de estudo), para a revisão do tema: até 5, os mais errados primeiro, sem olhar a data.
+export const themeErrors = async (sessionId: string) => (await practice<{ questions: Question[] }>({ action: 'theme_errors', sessionId })).questions;
 export const reviewDue = (count = 15) => practice<{ questions: Question[]; stages: Record<string, { stage: number; wrong: number }> }>({ action: 'review', count });
 
 // Matérias do concurso ativo já ligadas ao banco de questões (atalhos nos filtros).
