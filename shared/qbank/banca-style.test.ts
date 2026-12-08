@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { bancaStyle, combineTarget, needsTrecho, quotesInText, styleBlock, styleKind } from './banca-style.ts';
-import { aiHtml, arrangeBatch, fixListPunctuation, generatedPrompt, generatedTheme, numValue, toPublic } from './generated.ts';
+import { aiHtml, arrangeBatch, fixListPunctuation, generatedPrompt, generatedTheme, numValue, sameAnswer, themeFamily, toPublic } from './generated.ts';
 
 describe('molde da banca nas questões da IA', () => {
   it('reconhece as quatro bancas pelo nome do edital', () => {
@@ -107,5 +107,18 @@ describe('molde da banca em Português, Matemática e Informática', () => {
     expect(r.payload.enunciado.startsWith('<p>Bem, uma pessoa')).toBe(true);
     expect(quotesInText({ enunciado: '', alternativas: ['separar “mas não penso que a palavra” por ser adversativa.'] }, enunciado)).toBe(true);
     expect(quotesInText({ enunciado: '', alternativas: ['isolar “os navegantes portugueses de outrora” como aposto.'] }, enunciado)).toBe(false);
+  });
+});
+
+describe('família do tema', () => {
+  it('a chave de cada banca e a geral entram juntas, a partir de qualquer uma delas', () => {
+    const geral = generatedTheme('Direito Processual Penal', 'Incidentes', 'Oficial'), vunesp = generatedTheme('Direito Processual Penal', 'Incidentes', 'Oficial', 'vunesp');
+    expect(themeFamily(vunesp)).toContain(geral);
+    expect(themeFamily(geral)).toContain(vunesp);
+    expect(themeFamily(vunesp)).toHaveLength(5);
+  });
+  it('as respostas da questão real repetida (v5 e v7) contam como repetição', () => {
+    expect(sameAnswer('não poderá ser pronunciada decisão nesses embargos antes de passar em julgado a sentença condenatória.',
+      'a decisão sobre ambos os embargos não poderá ser pronunciada antes de passar em julgado a sentença condenatória.')).toBe(true);
   });
 });

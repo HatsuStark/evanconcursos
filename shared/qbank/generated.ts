@@ -110,6 +110,13 @@ export const GENERATED_EXAMPLES = 3;
 // Chave do tema: a mesma sessão (matéria + título) reaproveita as questões já criadas, de qualquer estudante.
 // `cargo`: em conhecimentos específicos e em tema sobre o cargo, a questão depende das atribuições dele (Agente Escolar ×
 // Agente de Segurança Escolar no mesmo tema "O espaço escolar"), então o cargo entra na chave.
+// Chaves do mesmo tema em todos os moldes (a de cada banca e a geral): para a geração nova não repetir o que outra versão
+// ou outra banca já cobrou no tema (caso real: a mesma questão de embargos ao sequestro saiu na v5 e de novo na v7).
+const STYLE_SUFFIX = / estilo (fgv|vunesp|fcc|cebraspe)$/;
+export const themeFamily = (theme: string) => {
+  const base = theme.replace(STYLE_SUFFIX, '');
+  return [base, ...(['fgv', 'vunesp', 'fcc', 'cebraspe'] as const).map((s) => `${base} estilo ${s}`)];
+};
 // `style`: o molde da banca (banca-style.ts); 'geral' fica fora da chave.
 export const generatedTheme = (materia: string, title: string, cargo = '', style: BancaStyle = 'geral') =>
   normalizeText(`${materia} | ${title}${cargo ? ` | ${cargo}` : ''}${style !== 'geral' ? ` | estilo ${style}` : ''}`);

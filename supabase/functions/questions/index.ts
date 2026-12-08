@@ -8,7 +8,7 @@
 // A chave da Quest API e o gabarito ficam só no servidor. taskId é opcional fora do cronograma.
 import { generateJson, type GeminiUsage } from '../../../shared/ai/gemini.ts';
 import { bancaStyle, needsTrecho, quotesInText, styleKind, type BancaStyle } from '../../../shared/qbank/banca-style.ts';
-import { themeKind, arrangeBatch, generatedRoom, GENERATED_EXAMPLES, GENERATED_MAX, GENERATED_PROMPT_VERSION, GeneratedQuestions, generatedJsonSchema, generatedPrompt, generatedTheme, guideDigest, toPublic, citesUnknownPrecedent, answerText, coveredLine, dropRepeated, GENERATED_JURIS_MAX, type GenJuris } from '../../../shared/qbank/generated.ts';
+import { themeFamily, themeKind, arrangeBatch, generatedRoom, GENERATED_EXAMPLES, GENERATED_MAX, GENERATED_PROMPT_VERSION, GeneratedQuestions, generatedJsonSchema, generatedPrompt, generatedTheme, guideDigest, toPublic, citesUnknownPrecedent, answerText, coveredLine, dropRepeated, GENERATED_JURIS_MAX, type GenJuris } from '../../../shared/qbank/generated.ts';
 import { guideCacheKey, roleSpecific } from '../../../shared/ai/guide.ts';
 import { missingMark } from '../../../shared/ai/marks.ts';
 import { loadLawSources } from '../_shared/law.ts';
@@ -505,14 +505,21 @@ Deno.serve(async (req) => {
         const alts = (q: PublicQuestion) => /certo/i.test(String(q.tipo ?? '')) ? [] : q.alternativas.map((a) => a.texto);
         // Pelo menos 3 por vez: as que sobram servem ao próximo lote e a outros estudantes.
         const k = Math.min(GENERATED_MAX, Math.max(3, missing));
+        // O que já foi cobrado no tema: as desta versão e banca (all) e as de versões anteriores e de outras bancas do mesmo
+        // tema, que a chave nova não enxergava (a v7 repetiu o caso e a resposta de uma questão da v5).
+        const { data: older } = await admin.from('qbank_questions').select('qid, payload, gabarito').in('payload->>ia_tema', themeFamily(theme))
+          .order('fetched_at', { ascending: false }).limit(120);
+        const mine = new Set(all.map((q) => q.qid));
+        const prior = (older ?? []).filter((r) => !mine.has(r.qid as string)).map((r) => ({ q: r.payload as PublicQuestion, gab: String(r.gabarito ?? '') }));
+        const covered = [...prior.map(({ q, gab }) => ({ q, gab })), ...all.map((q) => ({ q, gab: madeKeys.get(q.qid) ?? '' }))];
         const r = await generateJson({ apiKey, model, schema: GeneratedQuestions, jsonSchema: generatedJsonSchema(), temperature: 0.5, timeoutMs: GENERATE_TIMEOUT_MS,
           parts: [{ text: generatedPrompt({ banca: String(nt?.board ?? ''), cargo, subject: subject.name, title: sess!.title, keyword: sess!.keyword ?? '',
-            law, format, n: k, avoid: all.slice(-30).map((q) => coveredLine(q.enunciado, alts(q), madeKeys.get(q.qid) ?? '')), examples,
+            law, format, n: k, avoid: covered.slice(-40).map(({ q, gab }) => coveredLine(q.enunciado, alts(q), gab)), examples,
             juris, guide: guide ? guideDigest(guide.content) : '', duties: String(nt?.role_duties ?? ''), otherRoles: ((nt?.structure as { otherRoles?: string[] } | null)?.otherRoles ?? []).map(String) }) }] });
         u.inputTokens += r.usage.inputTokens; u.outputTokens += r.usage.outputTokens; u.thinkingTokens += r.usage.thinkingTokens;
         // Português no molde da banca: cada questão traz o próprio trecho, e a alternativa que cita passagem fora dele derruba a questão.
         const trecho = needsTrecho(style, styleKind(themeKind({ subject: subject.name, title: sess!.title, law }), subject.name, sess!.title));
-        const rows = dropRepeated(arrangeBatch(r.data.questoes).filter((q) => !citesUnknownPrecedent(q, juris) && (!trecho || quotesInText({ enunciado: '', alternativas: q.alternativas }, q.enunciado))), all.map((q) => answerText(q.enunciado, alts(q), madeKeys.get(q.qid) ?? ''))).map((q) => toPublic(q, {
+        const rows = dropRepeated(arrangeBatch(r.data.questoes).filter((q) => !citesUnknownPrecedent(q, juris) && (!trecho || quotesInText({ enunciado: '', alternativas: q.alternativas }, q.enunciado))), covered.map(({ q, gab }) => answerText(q.enunciado, alts(q), gab))).map((q) => toPublic(q, {
           qid: `ia-${crypto.randomUUID()}`, format, materia: filter.materia ?? subject.name, assunto: filter.assuntos[0] ?? sess!.title, theme, year: new Date().getFullYear(), sources: law.length, juris: juris.length, style,
         })).filter((x) => x !== null);
         if (rows.length) await admin.from('qbank_questions').insert(rows.map((x) => ({ qid: x.payload.qid, materia: x.payload.materia, assunto: x.payload.assunto, payload: x.payload, gabarito: x.gabarito })));
