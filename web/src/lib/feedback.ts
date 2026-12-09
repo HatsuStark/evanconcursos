@@ -1,5 +1,5 @@
 // Relatos de bug/sugestão (Edge Function "feedback"). Listar e triar é só para admin (ADMIN_EMAILS no servidor).
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, type QueryClient } from '@tanstack/react-query';
 import { supabase } from './supabase.ts';
 
 export type FeedbackStatus = 'novo' | 'resolvido' | 'descartado';
@@ -32,6 +32,23 @@ export const sendFeedback = (kind: FeedbackItem['kind'], message: string) =>
 
 export const sendQuestionReport = (qid: string, reason: QuestionReportReason, message: string, answered: boolean) =>
   invoke<{ ok: true }>({ kind: 'questao', qid, reason, message, answered, page: location.pathname + location.search, userAgent: navigator.userAgent });
+
+// Questões que o próprio estudante relatou: saem da meta de questões (tarefa, dia e semana), como em study_activity.
+export const useReportedQids = () => useQuery({
+  queryKey: ['reported-qids'],
+  queryFn: async () => {
+    const { data, error } = await supabase.rpc('my_reported_qids');
+    if (error) throw error;
+    return new Set((data as string[] | null) ?? []);
+  },
+  staleTime: 5 * 60_000,
+});
+
+// Depois de relatar: a questão sai da meta na hora, e as questões do dia e da semana são contadas de novo.
+export function markReported(qc: QueryClient, qid: string) {
+  qc.setQueryData<Set<string>>(['reported-qids'], (old) => new Set([...(old ?? []), qid]));
+  void qc.invalidateQueries({ queryKey: ['study-activity'] });
+}
 
 // Quem não é admin recebe 403: a query falha sem repetir, e a tela de Conta esconde o atalho.
 export const useFeedbackList = () => useQuery({

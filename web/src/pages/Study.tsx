@@ -22,6 +22,7 @@ import { AudioReview } from '../components/AudioReview.tsx';
 import { VideosPanel } from '../components/VideosPanel.tsx';
 import { WeeklySession } from '../components/WeeklySession.tsx';
 import { fmtDate, subjectColor, SubjectIcon } from '../components/ui.tsx';
+import { useReportedQids } from '../lib/feedback.ts';
 import { missingNorms, sessionLawRefs, useOwnLaws } from '../lib/legal.ts';
 import { KIND_LABEL, today, toggleTaskDone, useActivePlan } from '../lib/plans.ts';
 import { PRESETS, usePomodoro, type Preset } from '../lib/pomodoro.ts';
@@ -143,9 +144,11 @@ function StudyView({ d }: { d: StudyData }) {
   }, [d.task.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const floating = useAutoHide();
   const color = d.subjectIndex >= 0 ? subjectColor(d.subjectIndex) : 'var(--magenta)';
+  const reported = useReportedQids().data;
   // Meta e desempenho da tarefa: as questões de aquecimento (da sessão anterior) ficam de fora.
   // Na revisão semanal, a meta é das questões da semana (com tema); os erros revisados não contam.
-  const mine = latestAnswers(d.attempts.filter((a) => a.task_id === d.task.id && (d.task.kind === 'weekly_review' ? !!a.session_id : !isWarmupAnswer(a, d.task))));
+  // Questão com erro relatado também fica de fora: o estudante faz outra no lugar.
+  const mine = latestAnswers(d.attempts.filter((a) => a.task_id === d.task.id && !reported?.has(a.qid) && (d.task.kind === 'weekly_review' ? !!a.session_id : !isWarmupAnswer(a, d.task))));
   const right = mine.filter((a) => a.correct).length;
   const verdict = evaluate(mine.length ? right / mine.length : null, scoreGoal(d.cutoffPct));
   const score = questionScore(right, mine.length, d.task.goal_questions);

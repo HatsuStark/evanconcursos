@@ -15,6 +15,7 @@ import { ArticleChips } from './ArticlePeek.tsx';
 import { CommentsPanel } from './CommentsPanel.tsx';
 import { ErrorReasonPicker } from './ErrorReason.tsx';
 import { QuestionReport } from './QuestionReport.tsx';
+import { useReportedQids } from '../lib/feedback.ts';
 import { useCommentsCount } from '../lib/comments.ts';
 import { QuestionBody } from './QuestionBody.tsx';
 
@@ -82,6 +83,7 @@ export function QuestionsPanel({ source, goal = 0, answered = 0, paged = false }
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [summary, setSummary] = useState(false);
+  const reported = useReportedQids().data;
   const fetching = useRef(false);
   const needRef = useRef(1); // quantas questões faltam para a página e as adiantadas
   const sizeRef = useRef(pageSize);
@@ -126,7 +128,8 @@ export function QuestionsPanel({ source, goal = 0, answered = 0, paged = false }
   // Na última questão que já veio, também deixa 1 pronta: o lote do banco próprio pode cobrir a meta sozinho, e sem isso a
   // busca na Quest só saía ao clicar em "próxima" (o estudante esperava a busca inteira).
   // Com mais de uma por página, só carrega ao faltar questão na página.
-  const pending = queue.filter((x) => !x.warmupOf && !states[x.qid]?.result).length;
+  // Questão relatada com erro não conta como pendente: sai da meta, e a busca traz outra no lugar.
+  const pending = queue.filter((x) => !x.warmupOf && !states[x.qid]?.result && !reported?.has(x.qid)).length;
   const isTask = source.kind === 'task' && goal > 0;
   const past = isTask && answered >= goal;
   const enough = isTask && answered + pending >= goal;
