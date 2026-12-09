@@ -45,8 +45,10 @@ export const questFailure = (message: string, fallback: string) => (/Quest API .
 export interface CacheFilter { materia: string; assunto?: string; assuntos?: string[]; dificuldades?: string[]; banca?: string; preferBanca?: string; preferOrgao?: string; preferCarreiras?: string[]; tipo?: string; ano?: string; minAno?: number; orgao?: string; cargo?: string; fonte?: 'propria' | 'quest' }
 export async function fromCache(admin: SupabaseClient, f: CacheFilter, want: number, isNew: (qid: string) => boolean): Promise<PublicQuestion[]> {
   if (want <= 0 || !f.materia) return [];
+  // Duas etapas: primeiro só o id e o que ordena (leve: 300 questões inteiras eram ~1 MB e ~1 s por consulta), depois o
+  // conteúdo só das escolhidas.
   const query = (own: boolean) => {
-    let q = admin.from('qbank_questions').select('qid, payload').eq('materia', f.materia);
+    let q = admin.from('qbank_questions').select('qid, banca:payload->prova->>banca, ano:payload->prova->>ano, orgao:payload->prova->>orgao, carreiras:payload->carreiras').eq('materia', f.materia);
     if (f.assunto) q = q.eq('assunto', f.assunto);
     else if (f.assuntos?.length) q = q.in('assunto', f.assuntos); // vários assuntos: qualquer um deles (OU)
     if (f.banca) q = q.eq('payload->prova->>banca', f.banca);
@@ -62,25 +64,33 @@ export async function fromCache(admin: SupabaseClient, f: CacheFilter, want: num
     // feitas, e a sessão as busca por essa chave. Pelo assunto, voltavam as de versões antigas e as de outros temas.
     return q.not('qid', 'like', `${OWN_PREFIX}%`).not('qid', 'like', 'ia-%');
   };
+  type Row = { qid: string; banca: string | null; ano: string | null; orgao: string | null; carreiras: string[] | null };
   const board = normalizeText(f.preferBanca ?? ''), organ = normalizeText(f.preferOrgao ?? ''), careers = new Set(f.preferCarreiras ?? []);
   // Nas da Quest: provas do mesmo órgão primeiro, depois as da mesma carreira (só as compradas depois de o cache guardar a
   // carreira), a banca e as mais recentes.
-  const sameOrgan = (p: PublicQuestion) => Number(!!organ && normalizeText(p.prova?.orgao ?? '').includes(organ));
-  const sameCareer = (p: PublicQuestion) => Number((p.carreiras ?? []).some((c) => careers.has(c)));
-  const sameBoard = (p: PublicQuestion) => Number(!!board && normalizeText(p.prova?.banca ?? '') === board);
-  const newest = (a: PublicQuestion, b: PublicQuestion) => (b.prova?.ano ?? 0) - (a.prova?.ano ?? 0);
+  const sameOrgan = (p: Row) => Number(!!organ && normalizeText(p.orgao ?? '').includes(organ));
+  const sameCareer = (p: Row) => Number((p.carreiras ?? []).some((c) => careers.has(c)));
+  const sameBoard = (p: Row) => Number(!!board && normalizeText(p.banca ?? '') === board);
+  const newest = (a: Row, b: Row) => (Number(b.ano) || 0) - (Number(a.ano) || 0);
   const out: PublicQuestion[] = [];
   for (const own of [true, false]) {
     if (out.length >= want || f.fonte === (own ? 'quest' : 'propria')) continue;
     const { data, error } = await query(own).limit(300);
     if (error) continue;
-    // Sem o texto que o enunciado cita, ou sem o termo destacado marcado (a Quest às vezes não manda; as próprias de antes
-    // da regra): não serve.
-    out.push(...(data ?? []).map((r) => r.payload as PublicQuestion).filter((p) => isNew(p.qid) && !lacksText(p) && !lacksMark(p))
+    const ids = ((data ?? []) as unknown as Row[]).filter((r) => isNew(r.qid))
       .sort(own
         ? (a, b) => sameBoard(b) - sameBoard(a) || newest(a, b)
         : (a, b) => sameOrgan(b) - sameOrgan(a) || sameCareer(b) - sameCareer(a) || sameBoard(b) - sameBoard(a) || newest(a, b))
-      .slice(0, want - out.length));
+      .map((r) => r.qid);
+    // Sem o texto que o enunciado cita, ou sem o termo destacado marcado (a Quest às vezes não manda; as próprias de antes
+    // da regra): não serve. Busca com folga e repõe o que cair.
+    for (let at = 0; at < ids.length && out.length < want;) {
+      const chunk = ids.slice(at, at + Math.max(4, (want - out.length) * 2));
+      at += chunk.length;
+      const { data: rows } = await admin.from('qbank_questions').select('qid, payload').in('qid', chunk);
+      const byId = new Map((rows ?? []).map((r) => [r.qid as string, r.payload as PublicQuestion]));
+      out.push(...chunk.map((id) => byId.get(id)).filter((p): p is PublicQuestion => !!p && !lacksText(p) && !lacksMark(p)).slice(0, want - out.length));
+    }
   }
   return out;
 }

@@ -23,6 +23,7 @@ import { findLawRefs, inRanges, rangesOrFilter, storedLawRefs, type LawRef } fro
 import { lawByKey } from '../../../shared/legal/registry.ts';
 import { lawExcerpts as articleExcerpts } from '../../../shared/legal/excerpt.ts';
 import { QuestClient, type QuestQuestion } from '../../../shared/qbank/client.ts';
+import { OWN_PREFIX } from '../../../shared/qbank/own.ts';
 import {
   equalIncidence, EXPLAIN_PROMPT_VERSION, Explanation, explainPrompt, explanationJsonSchema, inTurn, measureIncidence, planPicks,
   DEEP_DIFFICULTIES, materiaOf, orgaoKeyword, QMAP_PROMPT_VERSION, recentMinYear, roleKeyword, searchFilters, SESSION_ASSUNTOS, SESSION_DIFFICULTIES, type Incidence, type SessionFilter,
@@ -46,6 +47,9 @@ const GENERATE_BEFORE_MS = 60_000, GENERATE_TIMEOUT_MS = 75_000;
 const GENERATE_POLL_MS = 3_000, LOCK_STALE_MS = 150_000;
 // Do cache (sem créditos) vem mais do que falta: a triagem descarta parte, e repor custa outra rodada inteira (~5 s).
 const cacheWant = (n: number) => Math.max(n * 2, n + 2);
+// Banco próprio não gasta crédito: na sessão do cronograma, todas as inéditas dele nos assuntos da sessão vêm de uma vez
+// (até OWN_POOL), e o app não volta ao servidor a cada questão. A triagem de relevância vai em blocos paralelos.
+const OWN_POOL = 40, SCREEN_CHUNK = 10;
 // Pedido em dobro na explicação e na dica (o estudante espera na tela): 30 dias até 01/12/2026, explicação p50 14 s e p90 22 s
 // (máx. 90 s), dica p50 8 s e p90 16 s. A segunda cópia sai perto do p90: no máximo ~1 em 10 chamadas custa em dobro.
 const EXPLAIN_HEDGE_MS = 20_000, HINT_HEDGE_MS = 12_000;
@@ -384,6 +388,14 @@ Deno.serve(async (req) => {
     const screen = async (qs: PublicQuestion[]) => {
       const fresh = sess ? qs.filter((q) => !judged.has(q.qid)) : [];
       if (!fresh.length) return qs;
+      const bad = new Set<string>();
+      await Promise.all(Array.from({ length: Math.ceil(fresh.length / SCREEN_CHUNK) }, async (_, k) => {
+        for (const id of await screenChunk(fresh.slice(k * SCREEN_CHUNK, (k + 1) * SCREEN_CHUNK))) bad.add(id);
+      }));
+      return qs.filter((q) => !bad.has(q.qid));
+    };
+    // Um bloco da triagem: devolve os ids descartados. Se falhar, todas passam.
+    const screenChunk = async (fresh: PublicQuestion[]): Promise<string[]> => {
       try {
         const r = await generateJson({ apiKey, model, schema: RelevanceVerdicts, jsonSchema: relevanceJsonSchema(), thinkingLevel: 'low', timeoutMs: 25_000,
           parts: [{ text: relevancePrompt({ subject: subject.name, title: sess!.title, keyword: sess!.keyword ?? '' },
@@ -394,10 +406,10 @@ Deno.serve(async (req) => {
           session_id: sid, owner_id: auth.user.id, qid: q.qid, assunto: q.assunto, relevant: !bad.has(q.qid), reason: bad.get(q.qid) ?? '', prompt_version: RELEVANCE_PROMPT_VERSION,
         })));
         for (const q of fresh) { judged.add(q.qid); verdicts.push({ assunto: q.assunto, relevant: !bad.has(q.qid) }); if (bad.has(q.qid)) rejected.add(q.qid); }
-        return qs.filter((q) => !bad.has(q.qid));
+        return [...bad.keys()];
       } catch (e) {
         console.error('relevance:', e);
-        return qs;
+        return [];
       }
     };
     // Geração deixada para depois da resposta (o estudante já tem questão na tela): registrada à parte, com o tempo dela.
@@ -606,12 +618,26 @@ Deno.serve(async (req) => {
       let turn = [...served.values()].reduce((a, b) => a + b, 0);
       // Antes de tudo, o banco próprio: as da banca do edital e depois as das outras, sem filtro de dificuldade (a dele é
       // estimada). Só o que faltar vem da Quest (cache e API), com a dificuldade da sessão; por último, a IA.
-      for (const [assunto, n] of wanted) {
-        if (n <= 0) continue;
-        const got = await fromCache(admin, { materia: materiaOf(filter, assunto)!, assunto, tipo, minAno: recentMinYear(materiaOf(filter, assunto)), preferBanca: banca, fonte: 'propria' }, extra(n), isNewCached);
-        cached.push(...got);
-        mark(`cache:propria:${got.length}`);
-        wanted.set(assunto, Math.max(0, n - got.length));
+      const ownOf = (assunto: string, n: number) => fromCache(admin, { materia: materiaOf(filter, assunto)!, assunto, tipo, minAno: recentMinYear(materiaOf(filter, assunto)), preferBanca: banca, fonte: 'propria' }, n, isNewCached);
+      if (round === 0 && !mixed) {
+        // Todas as do banco próprio nos assuntos vivos da sessão, de uma vez (em paralelo), intercaladas pelo peso do assunto.
+        const assuntos = liveIncidence.map((i) => i.assunto);
+        const per = Math.max(Math.ceil(OWN_POOL / Math.max(1, assuntos.length)), ...[...wanted.values()].map(extra));
+        const lists = await Promise.all(assuntos.map((a) => ownOf(a, per)));
+        const pool: PublicQuestion[] = [];
+        for (let k = 0; pool.length < OWN_POOL && lists.some((l) => l.length > k); k++) for (const l of lists) if (l[k] && pool.length < OWN_POOL && isNewCached(l[k]!.qid)) pool.push(l[k]!);
+        cached.push(...pool);
+        mark(`cache:propria:${pool.length}`);
+        if (pool.length >= need) for (const a of wanted.keys()) wanted.set(a, 0);
+        else for (const [a, n] of wanted) wanted.set(a, Math.max(0, n - pool.filter((q) => normalizeText(q.assunto) === normalizeText(a)).length));
+      } else {
+        for (const [assunto, n] of wanted) {
+          if (n <= 0) continue;
+          const got = await ownOf(assunto, extra(n));
+          cached.push(...got);
+          mark(`cache:propria:${got.length}`);
+          wanted.set(assunto, Math.max(0, n - got.length));
+        }
       }
       for (const board of banca ? [true, false] : [false]) {
         for (const [assunto, n] of wanted) {
@@ -659,7 +685,9 @@ Deno.serve(async (req) => {
     // As questões do começo da tarefa (aquecimento, erros do tema) vêm todas, mesmo pedindo 1: saem do banco, na hora, e não
     // voltariam depois, porque o pedido seguinte já não é o começo da tarefa. As que sobraram do cache (já triadas, sem
     // créditos) vêm junto até o lote previsto: são as próximas, sem outra ida ao servidor.
-    const sent = await withStatus(admin, auth.user.id, result.slice(0, Math.max(planned, opening)));
+    // As do banco próprio vêm todas (não gastam créditos nem voltam a ser buscadas).
+    const cut = Math.max(planned, opening);
+    const sent = await withStatus(admin, auth.user.id, [...result.slice(0, cut), ...result.slice(cut).filter((q) => q.qid.startsWith(OWN_PREFIX))]);
     const batch = practiceFrom ? sent.map((q) => ({ ...q, fromSession: practiceFrom })) : sent;
     mark('fim');
     return json(200, { questions: batch, filter: { materia: filter.materia, assuntos: filter.assuntos, how: filter.how }, reason: batch.length ? null : timedOut ? 'demorou' : 'esgotado-dificeis', ...fromTheme, ...(body.debug ? { timing: marks } : {}) });
