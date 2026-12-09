@@ -1,13 +1,13 @@
 // Planos de estudo: geração (IA no backend + scheduler determinístico) e leitura do cronograma ativo.
 import { useQuery, type QueryClient } from '@tanstack/react-query';
 import { subjectMinPct } from '../../../shared/domain/adaptive.ts';
-import { ymd } from '../../../shared/domain/dates.ts';
+import { addDays, ymd } from '../../../shared/domain/dates.ts';
 import { prioritize, RUSH_WEEKS } from '../../../shared/domain/priority.ts';
 import type { PrioritizeSummary } from '../../../shared/domain/coverage.ts';
 import type { RebalanceSummary, Replan } from '../../../shared/domain/replan.ts';
 import { isOpenEnded, openEndDate, type RoundAttempt, type RoundSummary, type ShiftSummary } from '../../../shared/domain/rounds.ts';
-import { buildPlanPayload, calendarSummary, carryOverSessions, fitOpenEnded, GENERATOR_VERSION, theoryPlan, type PlanBase } from '../../../shared/ai/plan-build.ts';
-import { allocateSessions, fallbackSessions, PLAN_PROMPT_VERSION, type PlanInputs, type Session } from '../../../shared/ai/plan.ts';
+import { buildPlanPayload, carryOverSessions, fitOpenEnded, GENERATOR_VERSION, planPreview, theoryPlan, type PlanBase } from '../../../shared/ai/plan-build.ts';
+import { allocateSessions, fallbackSessions, isViewTitle, PLAN_PROMPT_VERSION, type PlanInputs, type Session } from '../../../shared/ai/plan.ts';
 import { remapMaterial, type Material } from './materials.ts';
 import { loadNoticeUpdate, type Draft } from './notices.ts';
 import { supabase } from './supabase.ts';
@@ -70,23 +70,54 @@ export const applySplit = (noticeId: string, planNoticeId: string) => invoke<{ c
 
 export type GenProgress ={ step: 'strategy' | 'sessions' | 'saving' | 'materials'; done: number; total: number };
 
-// Gera e grava uma nova versão do cronograma. Se a IA falhar numa matéria, ela usa as sessões montadas
-// direto dos tópicos (o plano nunca fica pela metade) e isso fica registrado na estratégia.
-// Com `carry` (novo edital), o conteúdo novo vem antes, o já estudado vira revisão, e edital sem data fica sem prazo.
-export async function generatePlan(noticeId: string, inputs: PlanInputs, onProgress: (p: GenProgress) => void, carry?: { studied: Set<string> }) {
-  const notice = must(await retryNet(() => supabase.from('notices').select('id, title, exam_date, total_questions, structure').eq('id', noticeId).single())) as { id: string; title: string; exam_date: string | null; total_questions: number; structure: { blocks?: { name: string; rule: string; questions: number }[] } | null };
-  if (!notice.exam_date && !carry) throw new Error('Defina a data da prova na conferência do edital.');
-  const subs = must(await retryNet(() => supabase.from('notice_subjects').select('id, name, block, is_core, questions, weight, notice_topics(id, text, position)').eq('notice_id', noticeId).order('position'))) as
-    (SubjectRow & { block: string; notice_topics: { id: string; text: string; position: number }[] })[];
-  // Prova já realizada: plano sem prazo, com a primeira volta dimensionada pelo tamanho do conteúdo.
+type NoticeRow = { id: string; title: string; exam_date: string | null; total_questions: number; structure: { blocks?: { name: string; rule: string; questions: number }[] } | null };
+type SubjectWithTopics = SubjectRow & { block: string; notice_topics: { id: string; text: string; position: number }[] };
+async function loadPlanSource(noticeId: string) {
+  const notice = must(await retryNet(() => supabase.from('notices').select('id, title, exam_date, total_questions, structure').eq('id', noticeId).single())) as NoticeRow;
+  const subs = must(await retryNet(() => supabase.from('notice_subjects').select('id, name, block, is_core, questions, weight, notice_topics(id, text, position)').eq('notice_id', noticeId).order('position'))) as SubjectWithTopics[];
+  return { notice, subs };
+}
+
+// Base do calendário (sem IA). Prova já realizada: plano sem prazo, com a primeira volta dimensionada pelo tamanho do
+// conteúdo, ou nos dias que o estudante escolheu (aí o calendário não cresce: o que não cabe vira visão geral).
+function planBase(notice: NoticeRow, subs: SubjectWithTopics[], inputs: PlanInputs): PlanBase {
   const openEnded = isOpenEnded(notice.exam_date, ymd(new Date())) || !notice.exam_date;
-  const base: PlanBase = {
-    examDate: openEnded ? openEndDate(inputs.startDate, inputs.hours, inputs.weeklyReview, subs.map((s) => s.notice_topics.length)) : notice.exam_date!,
+  return {
+    examDate: openEnded ? (inputs.firstPassDays ? addDays(inputs.startDate, inputs.firstPassDays) : openEndDate(inputs.startDate, inputs.hours, inputs.weeklyReview, subs.map((s) => s.notice_topics.length))) : notice.exam_date!,
     openEnded, totalQuestions: notice.total_questions, inputs, weights: {}, blocks: notice.structure?.blocks ?? [],
     subjects: subs.map((s) => ({ id: s.id, name: s.name, core: s.is_core, questions: s.questions, weight: s.weight, minPct: subjectMinPct(s.block, notice.structure?.blocks ?? []) || undefined, block: s.block,
       topics: [...s.notice_topics].sort((a, b) => a.position - b.position).map((t) => ({ id: t.id, text: t.text })) })),
   };
-  const cal = calendarSummary(base); // valida datas/horas antes de gastar IA
+}
+
+// Prévia do questionário (aviso antes de gerar): temas com sessão completa e em visão geral, e o mesmo com 1 h a mais
+// por dia. Sem IA; a divisão real sai do conteúdo, então os números são estimativa.
+export interface PlanPreview { need: number; full: number; overview: number; compact: boolean; passEnd?: string; whole?: number; tight?: boolean; fullPlusHour: number; error?: string }
+export const usePlanSource = (noticeId: string | undefined) => useQuery({ queryKey: ['plan-source', noticeId], enabled: !!noticeId, queryFn: () => loadPlanSource(noticeId!) });
+export function previewPlan(source: { notice: NoticeRow; subs: SubjectWithTopics[] }, inputs: PlanInputs): PlanPreview | null {
+  // Sem prazo e sem 1ª volta escolhida, o calendário cresce até caber: não há o que avisar.
+  if ((!source.notice.exam_date || isOpenEnded(source.notice.exam_date, ymd(new Date()))) && !inputs.firstPassDays) return null;
+  try {
+    const p = planPreview(planBase(source.notice, source.subs, inputs));
+    let fullPlusHour = p.full;
+    try {
+      fullPlusHour = planPreview(planBase(source.notice, source.subs, { ...inputs, hours: inputs.hours.map((h) => (h > 0 ? Math.min(16, h + 1) : h)) })).full;
+    } catch { /* sem a comparação */ }
+    return { need: p.need, full: p.full, overview: p.overview, compact: p.compact, passEnd: p.summary.passEnd, whole: p.summary.whole, tight: p.summary.tight, fullPlusHour };
+  } catch (e) {
+    return { need: 0, full: 0, overview: 0, compact: false, fullPlusHour: 0, error: (e as Error).message };
+  }
+}
+
+// Gera e grava uma nova versão do cronograma. Se a IA falhar numa matéria, ela usa as sessões montadas
+// direto dos tópicos (o plano nunca fica pela metade) e isso fica registrado na estratégia.
+// Com `carry` (novo edital), o conteúdo novo vem antes, o já estudado vira revisão, e edital sem data fica sem prazo.
+export async function generatePlan(noticeId: string, inputs: PlanInputs, onProgress: (p: GenProgress) => void, carry?: { studied: Set<string> }) {
+  const { notice, subs } = await loadPlanSource(noticeId);
+  if (!notice.exam_date && !carry) throw new Error('Defina a data da prova na conferência do edital.');
+  const base = planBase(notice, subs, inputs), openEnded = !!base.openEnded;
+  const preview = planPreview(base), cal = preview.summary; // valida datas/horas antes de gastar IA
+  const grow = openEnded && !inputs.firstPassDays, compact = !grow && preview.compact;
 
   onProgress({ step: 'strategy', done: 0, total: 1 });
   // Texto das normas do edital fora do registro, para as sessões delas serem medidas. Falha não impede o plano.
@@ -110,10 +141,11 @@ export async function generatePlan(noticeId: string, inputs: PlanInputs, onProgr
       const r = await invoke<{ sessions: Session[] }>('plan-design', {
         step: 'sessions', noticeId, subjectId: s.id, n, minutes: counts[s.id]!.avgMinutes,
         level: inputs.levels[s.id] ?? 1, profile: inputs.profile, focus: strategy.subjects.find((x) => x.subjectId === s.id)?.focus ?? '',
-        // Sem prazo: o servidor devolve as sessões que o conteúdo pede (lei longa em partes), nunca menos que n.
-        grow: openEnded,
+        // Sem prazo: o servidor devolve as sessões que o conteúdo pede (lei longa em partes), nunca menos que n. Conteúdo
+        // apertado: exatamente n, com as pouco cobradas juntas em visão geral.
+        grow, compact,
       });
-      if (openEnded ? r.sessions.length < n : r.sessions.length !== n) throw new Error('quantidade de sessões diferente da pedida');
+      if (grow ? r.sessions.length < n : r.sessions.length !== n) throw new Error('quantidade de sessões diferente da pedida');
       sessions[s.id] = r.sessions;
     } catch (e) {
       sessions[s.id] = fallbackSessions(s.topics.map((t) => t.text), n);
@@ -123,7 +155,7 @@ export async function generatePlan(noticeId: string, inputs: PlanInputs, onProgr
   });
 
   // Sem prazo: o calendário cresce até caber as sessões que o conteúdo pediu; bloco a mais vira aprofundamento.
-  if (openEnded && base.subjects.some((s) => sessions[s.id]!.length !== counts[s.id]!.days)) {
+  if (grow && base.subjects.some((s) => sessions[s.id]!.length !== counts[s.id]!.days)) {
     const fit = fitOpenEnded(base, Object.fromEntries(base.subjects.map((s) => [s.id, sessions[s.id]!.length])));
     for (const s of base.subjects) {
       const list = sessions[s.id]!, days = fit[s.id]!.days;
@@ -132,11 +164,18 @@ export async function generatePlan(noticeId: string, inputs: PlanInputs, onProgr
     }
   }
 
-  // Prazo curto: em cada matéria, os temas mais cobrados primeiro (partes juntas, aprofundamentos no lugar).
-  if (!openEnded && cal.weeks <= RUSH_WEEKS) {
+  // Prazo curto, conteúdo apertado ou 1ª volta escolhida: em cada matéria, os temas mais cobrados primeiro (partes juntas,
+  // aprofundamentos no lugar).
+  const rush = !openEnded && cal.weeks <= RUSH_WEEKS;
+  if (rush || compact || inputs.firstPassDays) {
     for (const s of base.subjects) sessions[s.id] = prioritize(sessions[s.id]!);
-    strategy.advice = [...strategy.advice, `Prazo curto (${cal.weeks} semanas): em cada matéria, os temas mais cobrados vêm primeiro, para o principal estar visto se o tempo acabar.`];
+    const why = inputs.firstPassDays ? `1ª volta em ${inputs.firstPassDays} dias` : rush ? `Prazo curto (${cal.weeks} semanas)` : 'Conteúdo extenso para o tempo';
+    strategy.advice = [...strategy.advice, `${why}: em cada matéria, os temas mais cobrados pela banca vêm primeiro, para o principal estar visto se o tempo acabar.`];
   }
+  const views = base.subjects.reduce((a, s) => a + sessions[s.id]!.filter((x) => isViewTitle(x.title)).length, 0);
+  if (views) strategy.advice = [...strategy.advice, `${views} ${views === 1 ? 'sessão junta' : 'sessões juntam'} temas pouco cobrados em visão geral (só o essencial de cada um), para sobrar tempo ao que mais cai.`];
+  if (cal.tight && !inputs.firstPassDays) strategy.advice = [...strategy.advice, 'O conteúdo não cabe com folga: menos blocos de reforço e reta final mais curta, para dar tempo de ver todo o edital.'];
+  if (cal.passEnd) strategy.advice = [...strategy.advice, `Depois da 1ª volta (até ${cal.passEnd.split('-').reverse().join('/')}), blocos de questões da matéria toda, com mais peso no que a banca mais cobra e no que você mais erra.`];
 
   onProgress({ step: 'saving', done: 0, total: 1 });
   const review: Record<string, Set<number>> = {};

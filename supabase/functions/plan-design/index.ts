@@ -135,6 +135,9 @@ Deno.serve(async (req) => {
         .eq('id', String(body.subjectId ?? '')).eq('notice_id', notice.id).maybeSingle();
       if (!subject) return json(404, { error: 'Matéria não encontrada.' });
       const topics = ((subject.notice_topics ?? []) as { text: string; position: number }[]).sort((a, b) => a.position - b.position).map((t) => t.text);
+      // Conteúdo apertado (compact): a IA divide pelo conteúdo, sem o limite de n (que a fazia juntar temas a esmo), e o
+      // repairSessions junta depois as pouco cobradas em visão geral, guardando as muito cobradas.
+      const asked = body.compact === true ? Math.max(n, Math.min(MAX_GROW, Math.max(40, topics.length * 2))) : n;
       // Leis que a IA pode citar no campo laws: as do registro, as achadas nos editais e as que o estudante enviou em PDF.
       // Norma da matéria que o passo "laws" não alcançou (prazo, rede) ganha mais uma tentativa curta aqui.
       const org = notice.organization ?? '';
@@ -150,7 +153,7 @@ Deno.serve(async (req) => {
         apiKey: keyFor(m), model: m, schema: SubjectSessions, jsonSchema: sessionsJsonSchema(), temperature: 0.3,
         parts: [{ text: sessionsPrompt({
           role: notice.role_name, board: notice.board, profile: String(body.profile ?? '').slice(0, 1500), subject: subject.name,
-          level: int(body.level, 0, 3), questions: subject.questions, focus: String(body.focus ?? '').slice(0, 300), n,
+          level: int(body.level, 0, 3), questions: subject.questions, focus: String(body.focus ?? '').slice(0, 300), n: asked,
           minutesPerSession: int(body.minutes, 15, 960), topics, duties: notice.role_duties ?? '', otherRoles: notice.structure?.otherRoles ?? [],
           // Das normas achadas em editais (de todos), só as citadas nesta matéria; as enviadas pelo estudante, todas.
           laws: [...LAWS, ...own.filter((l) => l.urn.startsWith('upload:') || local.has(l.key) || new RegExp(l.match.source, 'i').test(topics.join('\n')))].map((l) => ({ key: l.key, name: l.name })),
@@ -190,6 +193,7 @@ Deno.serve(async (req) => {
       const target = Math.min(MAX_GROW, Math.max(n, need));
       const { sessions, fixes } = repairSessions({ ...r.data, sessions: short.sessions }, target, topics, { sizes: short.sizes, minutes });
       if (target > n) fixes.unshift(`sem prazo: ${target} sessões para o conteúdo (pedidas ${n})`);
+      if (asked > n) fixes.unshift(`conteúdo apertado: IA dividiu em ${short.sessions.length}, juntadas em ${n}`);
       fixes.unshift(...short.merged.map((m) => `lei curta: ${m}`));
       fixes.unshift(...filled.fixes.map((f) => `artigos do edital: ${lawCite(f.law, own)}, ${rangesLabel(f)} em "${f.before}"`));
       fixes.unshift(...trimmed.fixes.map((f) => (f.after ? `fora do edital: "${f.before}" virou "${f.after}"` : `fora do edital: "${f.before}" removida`)));

@@ -3,7 +3,7 @@
 // recebe (n de sessões pedido à IA); a 2ª encaixa as sessões, uma por bloco, na ordem, e a lei seca nas que citam lei.
 import { findLawRefs, type LawRef } from '../legal/refs.ts';
 import { parseYmd, ymd } from '../domain/dates.ts';
-import { generateSchedule, topicKeyword, type BlockKind, type ScheduleConfig, type ScheduleInput } from '../domain/scheduler.ts';
+import { contentBlocks, generateSchedule, topicKeyword, type BlockKind, type ScheduleConfig, type ScheduleInput } from '../domain/scheduler.ts';
 import type { PlanInputs, Session } from './plan.ts';
 
 export const GENERATOR_VERSION = 'scheduler-v2';
@@ -57,7 +57,8 @@ export function questionsOf(b: PlanBase) {
 function scheduleArgs(b: PlanBase, sessions?: Record<string, Session[]>): [ScheduleInput, ScheduleConfig] {
   const questions = questionsOf(b);
   return [
-    { startDate: b.inputs.startDate, examDate: b.examDate, openEnded: b.openEnded, subjects: b.subjects.map((s) => ({ name: s.id, core: s.core })) },
+    { startDate: b.inputs.startDate, examDate: b.examDate, openEnded: b.openEnded, subjects: b.subjects.map((s) => ({ name: s.id, core: s.core })),
+      ...(b.inputs.firstPassDays && !b.openEnded ? { firstPassDays: b.inputs.firstPassDays } : {}) },
     {
       hours: b.inputs.hours, weeklyReview: b.inputs.weeklyReview, lawReading: needsLawReading(b),
       subjects: Object.fromEntries(b.subjects.map((s) => {
@@ -76,6 +77,16 @@ function scheduleArgs(b: PlanBase, sessions?: Record<string, Session[]>): [Sched
 export function theoryPlan(b: PlanBase) { return firstPass(b).counts; }
 // Semanas e horas totais do calendário (contexto para a estratégia da IA).
 export function calendarSummary(b: PlanBase) { return firstPass(b).summary; }
+
+// Prévia do questionário: quantos temas do edital (um por tópico, estimativa antes da IA) têm sessão completa e quantos
+// vão em visão geral (até 4 numa sessão: cada sessão de visão geral cobre 3 temas a mais). full < 0: nem em visão geral
+// cabe. compact: o plano precisa juntar temas (a IA divide pelo conteúdo e o app junta os pouco cobrados).
+export function planPreview(b: PlanBase) {
+  const { summary } = firstPass(b), [input, cfg] = scheduleArgs(b);
+  const need = contentBlocks(cfg, input.subjects.map((s) => s.name)), theory = summary.theory;
+  const view = theory >= need ? 0 : Math.ceil((need - theory) / 3), full = theory - view;
+  return { need, theory, full: Math.min(need, full), overview: Math.max(0, need - Math.max(0, full)), compact: theory < need, summary };
+}
 
 function firstPass(b: PlanBase) {
   const sched = generateSchedule(...scheduleArgs(b));
@@ -141,7 +152,7 @@ export function buildPlanPayload(b: PlanBase, sessions: Record<string, Session[]
     d.blocks.forEach((block, position) => {
       const session = (block.kind === 'theory' || block.kind === 'lei_seca') && block.item >= 0 ? sessions[block.subject]![block.item] : undefined;
       const key = session ? `${block.subject}:${block.item}` : null;
-      const title = !session ? TITLES[block.kind] ?? block.text
+      const title = !session ? (block.whole ? 'Questões da matéria toda' : TITLES[block.kind] ?? block.text)
         : block.kind === 'lei_seca' ? `Lei seca: ${session.title}`
         : `${review[block.subject]?.has(block.item) ? REVIEW_PREFIX : ''}${session.title}`;
       tasks.push({

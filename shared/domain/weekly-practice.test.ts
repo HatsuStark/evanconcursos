@@ -36,3 +36,11 @@ describe('questões da semana: tema de cada questão', () => {
     expect(pickPracticeTheme([theme('a', 1)], NOW, ['a'])).toBe('a');
   });
 });
+
+describe('reforço e fase de questões: cobrança da banca', () => {
+  it('tema muito cobrado pesa mais que o pouco cobrado com o mesmo desempenho', () => {
+    const t = (incidence: number): PracticeTheme => ({ ...theme('x', 30, 10, 5), incidence });
+    expect(themeWeight(t(3))).toBeCloseTo(themeWeight(theme('x', 30, 10, 5)) * 1.5);
+    expect(themeWeight(t(1))).toBeCloseTo(themeWeight(theme('x', 30, 10, 5)) * 0.5);
+  });
+});

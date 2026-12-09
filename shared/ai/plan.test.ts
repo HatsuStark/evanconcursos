@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { theoryGoal } from '../domain/scheduler.ts';
-import { buildPlanPayload, carryOverSessions, fitOpenEnded, questionsOf, theoryPlan, type PlanBase } from './plan-build.ts';
-import { allocateSessions, contentNeed, fallbackSessions, isShortLaw, lawSessionParts, mergeShortLawSessions, repairSessions, type SubjectSessions } from './plan.ts';
+import { buildPlanPayload, carryOverSessions, fitOpenEnded, planPreview, questionsOf, theoryPlan, type PlanBase } from './plan-build.ts';
+import { allocateSessions, contentNeed, fallbackSessions, isShortLaw, isViewTitle, lawSessionParts, mergeShortLawSessions, repairSessions, type SubjectSessions } from './plan.ts';
 import { findLawRefs } from '../legal/refs.ts';
 
 function rng(seed: number) { return () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 2 ** 32; }; }
@@ -233,7 +233,21 @@ describe('dias distribuídos pelo conteúdo e pela cobrança', () => {
   });
   it('faltando dias, junta as vizinhas de menor peso e leva os artigos no título', () => {
     const r = allocateSessions([s('A: NSCGJ (arts. 1 a 2)', 1), s('B: NSCGJ (arts. 3 a 4)', 1), s('C: NSCGJ (arts. 10 a 30)', 3)], [law(1, 2, 3000), law(3, 4, 3000), law(10, 30, 3000)], 2, 75);
-    expect(r.sessions.map((x) => x.title)).toEqual(['A: NSCGJ (arts. 1 a 2); NSCGJ, arts. 3 a 4', 'C: NSCGJ (arts. 10 a 30)']);
+    expect(r.sessions.map((x) => x.title)).toEqual(['Visão geral: A: NSCGJ (arts. 1 a 2); B: NSCGJ (arts. 3 a 4)', 'C: NSCGJ (arts. 10 a 30)']);
+    // Muito cobrada junta como antes: o título da primeira com os artigos da segunda.
+    const hi = allocateSessions([s('A: NSCGJ (arts. 1 a 2)', 3), s('B: NSCGJ (arts. 3 a 4)', 3)], [law(1, 2, 3000), law(3, 4, 3000)], 1, 75);
+    expect(hi.sessions.map((x) => x.title)).toEqual(['A: NSCGJ (arts. 1 a 2); NSCGJ, arts. 3 a 4']);
+  });
+  it('visão geral: as pouco cobradas se juntam (até 4) e as muito cobradas guardam a sessão própria', () => {
+    const list = [s('T1', 3), s('T2', 1), s('T3', 1), s('T4', 3), s('T5', 1), s('T6', 1), s('T7', 2), s('T8', 3)];
+    const r = allocateSessions(list, list.map(() => null), 5, 75);
+    const titles = r.sessions.map((x) => x.title);
+    expect(titles).toHaveLength(5);
+    for (const t of ['T1', 'T4', 'T8']) expect(titles).toContain(t);
+    const view = titles.filter((t) => t.startsWith('Visão geral: '));
+    expect(view.length).toBeGreaterThan(0);
+    for (const t of view) { expect(t.split('; ').length).toBeLessThanOrEqual(4); expect(t.match(/Visão geral/g)).toHaveLength(1); }
+    expect(isViewTitle('Português: Visão geral: Crase; Pontuação')).toBe(true);
   });
 });
 
@@ -328,5 +342,37 @@ describe('sessão que cresceu depois de montada (lawSessionParts)', () => {
   });
   it('cabe num dia: fica como está', () => {
     expect(lawSessionParts(x, law(1, 28, 100), 60, 4)).toEqual([x]);
+  });
+});
+
+describe('prévia do questionário e 1ª volta', () => {
+  const topics = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `t${i}`, text: `Tema ${i}` }));
+  const base = (n: number, firstPassDays?: number): PlanBase => ({
+    examDate: '2027-03-07', totalQuestions: 40, weights: {},
+    inputs: { hours: [3, 3, 3, 3, 3, 3, 0], startDate: '2027-01-04', weeklyReview: true, profile: '', levels: {}, ...(firstPassDays ? { firstPassDays } : {}) },
+    subjects: ['a', 'b'].map((id) => ({ id, name: id, core: true, questions: 20, weight: 3, topics: topics(n) })),
+  });
+  it('cabe com folga: tudo completo', () => {
+    const p = planPreview(base(5));
+    expect(p.compact).toBe(false);
+    expect(p).toMatchObject({ need: 10, full: 10, overview: 0 });
+  });
+  it('não cabe: parte completa e parte em visão geral, somando o edital', () => {
+    const p = planPreview(base(80));
+    expect(p.compact).toBe(true);
+    expect(p.full).toBeGreaterThan(0);
+    expect(p.full + p.overview).toBe(160);
+    expect(p.summary.tight).toBe(true);
+  });
+  it('1ª volta escolhida: menos teoria e blocos de questões depois', () => {
+    const auto = planPreview(base(20)), pass = planPreview(base(20, 30));
+    expect(pass.theory).toBeLessThan(auto.theory);
+    expect(pass.summary.whole).toBeGreaterThan(0);
+    // O payload final leva o título da fase de questões.
+    const counts = theoryPlan(base(20, 30));
+    const sessions = Object.fromEntries(Object.entries(counts).map(([id, c]) => [id, Array.from({ length: c.days }, (_, i) => ({ title: `S${i}`, keyword: '', topics: [0] }))]));
+    const p = buildPlanPayload(base(20, 30), sessions);
+    expect(p.tasks.some((t) => t.title === 'Questões da matéria toda' && t.kind === 'consolidation')).toBe(true);
+    expect(p.tasks.filter((t) => t.kind === 'theory').every((t) => t.date < '2027-02-03')).toBe(true);
   });
 });

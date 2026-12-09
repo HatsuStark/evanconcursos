@@ -141,12 +141,50 @@ export const retitle = (title: string, name?: string) => {
   const i = title.indexOf(': ');
   return name && i > 0 ? `${name}: ${title.slice(i + 2)}` : title;
 };
-export interface RebalanceSummary { kind: 'rebalance'; at: string; changed: number; focus: { subjectId: string; rate: number }[] }
+// comeback: sessões de volta criadas (tema estudado em que o acerto ficou baixo).
+export interface RebalanceSummary { kind: 'rebalance'; at: string; changed: number; focus: { subjectId: string; rate: number }[]; comeback?: { sessionId: string; title: string; rate: number }[] }
 
-export function rebalance(tasks: ReplanTask[], subjects: RebalanceSubject[], attempts: ReplanAttempt[], goal: { target: number }, today: string, now = Date.now()) {
+// Sessão de volta: tema já estudado com acerto abaixo de 60% em 6 questões ou mais ganha uma revisão com questões (apostila
+// em revisão e questões do tema) no lugar de um bloco de reforço futuro, da mesma matéria quando houver; até 3 por vez e
+// nunca se o tema já tem tarefa pendente. Cobre o tema que só teve visão geral e se mostrou fraco.
+export const COMEBACK_RATE = 0.6, COMEBACK_MIN = 6, COMEBACK_MAX = 3;
+// O mesmo prefixo de shared/ai/plan.ts (PRACTICE_PREFIX): a tela abre a apostila na revisão.
+const COMEBACK_PREFIX = 'Revisão com questões: ';
+const DEEP_TITLE = /^(.*: )?(Aprofundamento|Revisão com questões|Revisão): /;
+
+function comebacks(tasks: ReplanTask[], attempts: (ReplanAttempt & { session_id?: string | null })[], open: ReplanTask[], today: string) {
+  const studied = new Map<string, ReplanTask>();
+  for (const t of tasks) if (t.kind === 'theory' && t.done_at && t.session_id && !DEEP_TITLE.test(t.title)) studied.set(t.session_id, t);
+  const pending = new Set(tasks.filter((t) => !t.done_at && t.date >= today && t.session_id).map((t) => t.session_id!));
+  const stats = new Map<string, { n: number; ok: number }>();
+  for (const a of attempts) {
+    if (!a.session_id || !studied.has(a.session_id)) continue;
+    const e = stats.get(a.session_id) ?? { n: 0, ok: 0 };
+    e.n++; if (a.correct) e.ok++;
+    stats.set(a.session_id, e);
+  }
+  const weak = [...stats].filter(([id, e]) => e.n >= COMEBACK_MIN && e.ok / e.n < COMEBACK_RATE && !pending.has(id))
+    .sort((a, b) => a[1].ok / a[1].n - b[1].ok / b[1].n).slice(0, COMEBACK_MAX);
+  const used = new Set<string>(), out: NewTask[] = [], summary: NonNullable<RebalanceSummary['comeback']> = [];
+  for (const [id, e] of weak) {
+    const theme = studied.get(id)!;
+    const slots = open.filter((t) => t.kind === 'consolidation' && t.date > today && !used.has(t.id));
+    const slot = slots.find((t) => t.subject_id === theme.subject_id) ?? slots[0];
+    if (!slot) break;
+    used.add(slot.id);
+    out.push({ date: slot.date, position: slot.position ?? 0, minutes: slot.minutes, kind: 'theory', subjectId: theme.subject_id, sessionId: id,
+      title: `${COMEBACK_PREFIX}${theme.title}`.slice(0, 200), keyword: theme.keyword, goal: theoryGoal(slot.minutes, 1), fromTaskId: slot.id });
+    summary.push({ sessionId: id, title: theme.title, rate: Math.round((e.ok / e.n) * 100) });
+  }
+  return { used, tasks: out, summary };
+}
+
+export function rebalance(tasks: ReplanTask[], subjects: RebalanceSubject[], attempts: (ReplanAttempt & { session_id?: string | null })[], goal: { target: number }, today: string, now = Date.now()) {
   if (attempts.filter((a) => a.subject_id).length < REBALANCE_MIN_ATTEMPTS || !subjects.length) return null;
-  const open = tasks.filter((t) => !t.done_at && t.date >= today && REBALANCE_KINDS.includes(t.kind)).sort((a, b) => a.date.localeCompare(b.date));
-  if (!open.length) return null;
+  const all = tasks.filter((t) => !t.done_at && t.date >= today && REBALANCE_KINDS.includes(t.kind)).sort((a, b) => a.date.localeCompare(b.date));
+  if (!all.length) return null;
+  const back = comebacks(tasks, attempts, all, today);
+  const open = all.filter((t) => !back.used.has(t.id));
   const weak = subjectWeakness(subjects, attempts, now);
   const rate = (id: string) => 1 - weak.get(id)!.weakness;
   const demand = subjects.map((s) => {
@@ -155,7 +193,7 @@ export function rebalance(tasks: ReplanTask[], subjects: RebalanceSubject[], att
   });
   const order = interleave(apportion(demand, Math.max(open.length, subjects.length)));
   // No mesmo dia, matérias diferentes sempre que der.
-  const usedIn = new Map<string, Set<string>>(), out: NewTask[] = [], supersede: string[] = [];
+  const usedIn = new Map<string, Set<string>>(), out: NewTask[] = [...back.tasks], supersede: string[] = [...back.used];
   for (const t of open) {
     const used = usedIn.get(t.date) ?? new Set(tasks.filter((x) => x.date === t.date && !REBALANCE_KINDS.includes(x.kind) && x.subject_id).map((x) => x.subject_id!));
     let k = order.findIndex((si) => !used.has(subjects[si]!.id));
@@ -168,6 +206,6 @@ export function rebalance(tasks: ReplanTask[], subjects: RebalanceSubject[], att
   }
   if (!out.length) return null;
   const focus = subjects.map((s, i) => ({ subjectId: s.id, rate: Math.round(rate(s.id) * 100), d: demand[i]! })).sort((a, b) => b.d - a.d).slice(0, 2).map(({ subjectId, rate: r }) => ({ subjectId, rate: r }));
-  const summary: RebalanceSummary = { kind: 'rebalance', at: today, changed: out.length, focus };
+  const summary: RebalanceSummary = { kind: 'rebalance', at: today, changed: out.length - back.tasks.length, focus, ...(back.summary.length ? { comeback: back.summary } : {}) };
   return { supersede, tasks: out, summary };
 }

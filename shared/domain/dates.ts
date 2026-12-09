@@ -11,3 +11,10 @@ export function parseYmd(s: string | null | undefined): Date | null {
 }
 
 export const startOfDay = (ts: number): number => new Date(ts).setHours(0, 0, 0, 0);
+
+// Dia AAAA-MM-DD somado de n dias do calendário.
+export function addDays(s: string, n: number): string {
+  const d = parseYmd(s) ?? new Date();
+  d.setDate(d.getDate() + n);
+  return ymd(d);
+}

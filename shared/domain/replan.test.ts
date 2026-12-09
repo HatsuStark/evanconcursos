@@ -139,3 +139,37 @@ describe('rebalanceamento troca o título junto com a matéria', () => {
     expect(retitle('Revisão geral', 'Português')).toBe('Revisão geral');
   });
 });
+
+describe('sessão de volta', () => {
+  const subs = [{ id: 'a', name: 'Civil', questions: 20, weight: 1 }, { id: 'b', name: 'Penal', questions: 20, weight: 1 }];
+  const tries = (session_id: string, subject_id: string, ok: number, bad: number) => [
+    ...Array.from({ length: ok }, () => ({ subject_id, session_id, correct: true, error_reason: null, created_at: '2030-03-09T12:00:00Z' })),
+    ...Array.from({ length: bad }, () => ({ subject_id, session_id, correct: false, error_reason: 'conteudo', created_at: '2030-03-09T12:00:00Z' })),
+  ];
+  it('tema estudado com acerto baixo troca um reforço futuro da matéria por revisão com questões', () => {
+    const studied = task('2030-03-01', 'theory', 'a', { title: 'Visão geral: Posse; Propriedade', done_at: '2030-03-01T12:00:00Z' });
+    const good = task('2030-03-02', 'theory', 'b', { title: 'Crimes contra a pessoa', done_at: '2030-03-02T12:00:00Z' });
+    const other = task('2030-03-12', 'consolidation', 'b', { title: 'Penal: questões da matéria toda' });
+    const mine = task('2030-03-13', 'consolidation', 'a', { title: 'Civil: questões da matéria toda' });
+    const attempts = [...tries(studied.session_id!, 'a', 2, 6), ...tries(good.session_id!, 'b', 15, 2)];
+    const r = rebalance([studied, good, other, mine], subs, attempts, { target: 0.8 }, TODAY, NOW)!;
+    const back = r.tasks.find((t) => t.kind === 'theory')!;
+    expect(back).toMatchObject({ date: mine.date, sessionId: studied.session_id, subjectId: 'a', title: 'Revisão com questões: Visão geral: Posse; Propriedade', fromTaskId: mine.id });
+    expect(r.supersede).toContain(mine.id);
+    expect(r.summary.comeback).toEqual([{ sessionId: studied.session_id, title: 'Visão geral: Posse; Propriedade', rate: 25 }]);
+  });
+  it('sem questões suficientes, acerto bom ou tarefa já pendente do tema: nada de sessão de volta', () => {
+    const studied = task('2030-03-01', 'theory', 'a', { done_at: '2030-03-01T12:00:00Z' });
+    const slot = task('2030-03-12', 'consolidation', 'a');
+    const pending = task('2030-03-15', 'theory', 'a', { session_id: studied.session_id });
+    const base = [...wrong('a', 10), ...right('b', 10)];
+    for (const [list, att] of [
+      [[studied, slot], tries(studied.session_id!, 'a', 1, 4)],
+      [[studied, slot], tries(studied.session_id!, 'a', 6, 2)],
+      [[studied, slot, pending], tries(studied.session_id!, 'a', 1, 7)],
+    ] as const) {
+      const r = rebalance([...list], subs, [...base, ...att], { target: 0.8 }, TODAY, NOW);
+      expect(r?.summary.comeback).toBeUndefined();
+    }
+  });
+});

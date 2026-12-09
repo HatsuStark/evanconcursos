@@ -28,6 +28,9 @@ export const PlanInputs = z.object({
   // Prova sem data (ou já realizada): banca do próximo concurso, se o estudante já sabe (nome como na Quest API). Sem ela,
   // as questões vêm de todas as bancas.
   board: z.string().trim().max(80).optional(),
+  // 1ª volta: em quantos dias corridos o estudante quer ver todo o edital. Sem ela, automático (até a reta final; no plano
+  // sem prazo, pelo tamanho do conteúdo). Com ela, o que não cabe vira visão geral, e depois vêm as questões.
+  firstPassDays: z.number().int().min(7).max(365).optional(),
 });
 export type PlanInputs = z.infer<typeof PlanInputs>;
 export const LEVEL_NAMES = ['Iniciante', 'Básico', 'Intermediário', 'Avançado'] as const;
@@ -174,13 +177,18 @@ export function repairSessions(raw: { sessions: (SubjectSessions['sessions'][num
 // conteúdo que não cabe num dia (lei longa vira partes, cada uma com o seu intervalo de artigos no título, para a lei
 // seca, a apostila e as questões focarem nele; sessão de vários tópicos é dividida) e só depois para aprofundamento, nas
 // sessões mais cobradas e com mais conteúdo, algumas sessões depois da original (revisão espaçada). Sessão curta nunca
-// ganha dia extra. Faltando dias, juntam-se as vizinhas de menor peso.
-export const DEEP_PREFIX = 'Aprofundamento: ', PRACTICE_PREFIX = 'Revisão com questões: ';
+// ganha dia extra. Faltando dias, juntam-se as vizinhas de menor peso, com a cobrança pesando mais que o tamanho (a muito
+// cobrada é a última a perder a sessão própria). Vizinhas pouco ou medianamente cobradas viram "Visão geral" (até 4 temas
+// numa sessão, só o essencial de cada um): sobra tempo para o que mais cai.
+export const DEEP_PREFIX = 'Aprofundamento: ', PRACTICE_PREFIX = 'Revisão com questões: ', VIEW_PREFIX = 'Visão geral: ';
+export const isViewTitle = (title: string) => /^(.*: )?Visão geral: /.test(title);
+const VIEW_MAX = 4;
 // Texto de lei que cabe numa sessão: ~150 caracteres por minuto (cerca de 15 artigos por hora, com leitura atenta, esquema e questões).
 export const LAW_CHARS_PER_MINUTE = 150;
 const DEEP_GAP = 3, MAX_DEEP = 2;
 
-interface Sized<T> { x: T; size: LawSize[] | null; days: number; deep: number }
+// group: quantas sessões da IA a sessão junta (na visão geral, até VIEW_MAX).
+interface Sized<T> { x: T; size: LawSize[] | null; days: number; deep: number; group?: number }
 const liveOf = (z: LawSize[] | null) => (z ?? []).reduce((a, s) => a + s.liveChars, 0);
 const liveArticlesOf = (z: LawSize[] | null) => (z ?? []).reduce((a, s) => a + (s.articles ? s.articles.filter((x) => !x.revoked).length : s.liveArticles), 0);
 // Sem texto da lei no banco (norma fora do registro, ainda não enviada), o tamanho é estimado pelos artigos citados.
@@ -205,20 +213,30 @@ export function allocateSessions<T extends Session>(list: T[], sizes: (LawSize[]
   const fixes: string[] = [];
   const items: Sized<T>[] = list.map((x, i) => ({ x, size: sizes[i] ?? null, days: 1, deep: 0 }));
   if (!items.length) return { sessions: [], fixes };
-  // Dias de menos: junta o par vizinho de menor peso (a primeira leva os artigos da segunda no título).
+  // Dias de menos: junta o par vizinho de menor peso (a primeira leva os artigos da segunda no título). Par que passaria de
+  // VIEW_MAX temas só é escolhido se não houver outro.
+  const mergeWeight = (it: Sized<T>) => (it.x.incidence ?? 2) * weightOf(it, minutes);
+  const groupOf = (it: Sized<T>) => it.group ?? 1;
   while (items.length > n && items.length > 1) {
-    let best = 0;
-    for (let i = 1; i < items.length - 1; i++) {
-      if (weightOf(items[i]!, minutes) + weightOf(items[i + 1]!, minutes) < weightOf(items[best]!, minutes) + weightOf(items[best + 1]!, minutes)) best = i;
+    let best = -1;
+    for (const capped of [true, false]) {
+      for (let i = 0; i < items.length - 1; i++) {
+        if (capped && groupOf(items[i]!) + groupOf(items[i + 1]!) > VIEW_MAX) continue;
+        if (best < 0 || mergeWeight(items[i]!) + mergeWeight(items[i + 1]!) < mergeWeight(items[best]!) + mergeWeight(items[best + 1]!)) best = i;
+      }
+      if (best >= 0) break;
     }
-    const a = items[best]!, b = items[best + 1]!;
+    const a = items[best]!, b = items[best + 1]!, incidence = Math.max(a.x.incidence ?? 2, b.x.incidence ?? 2);
+    const bare = (t: string) => t.replace(VIEW_PREFIX, '');
     const extra = (b.size ?? []).filter((z) => z.liveArticles > 0).map((z) => `${z.cite ?? z.short}, ${z.ranges}`).join('; ');
+    // Visão geral: os dois temas no título; senão, como antes, o da primeira com os artigos da segunda.
+    const title = incidence <= 2 ? `${VIEW_PREFIX}${bare(a.x.title)}; ${bare(b.x.title)}` : extra ? `${a.x.title}; ${extra}` : a.x.title;
     items.splice(best, 2, {
-      x: { ...a.x, title: (extra ? `${a.x.title}; ${extra}` : a.x.title).slice(0, 200), keyword: a.x.keyword || b.x.keyword, incidence: Math.max(a.x.incidence ?? 2, b.x.incidence ?? 2), topics: [...new Set([...a.x.topics, ...b.x.topics])].sort((p, q) => p - q), ...withRefs(a.x.refs, b.x.refs),
+      x: { ...a.x, title: title.slice(0, 200), keyword: a.x.keyword || b.x.keyword, incidence, topics: [...new Set([...a.x.topics, ...b.x.topics])].sort((p, q) => p - q), ...withRefs(a.x.refs, b.x.refs),
         ...(a.x.effort || b.x.effort ? { effort: Math.min(3, (a.x.effort ?? 1) + (b.x.effort ?? 1)) } : {}) },
-      size: a.size || b.size ? [...(a.size ?? []), ...(b.size ?? [])] : null, days: 1, deep: 0,
+      size: a.size || b.size ? [...(a.size ?? []), ...(b.size ?? [])] : null, days: 1, deep: 0, group: groupOf(a) + groupOf(b),
     });
-    fixes.push('sessões unidas');
+    fixes.push(incidence <= 2 ? 'visão geral' : 'sessões unidas');
   }
   let spare = n - items.length;
   // 1º o conteúdo que não cabe num dia, do mais cobrado e mais longo por dia.

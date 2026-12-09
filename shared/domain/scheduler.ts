@@ -10,6 +10,9 @@
 // - Semana leve a cada 5 e dia curto (menos de 1 h) só com questões e revisão.
 // - Revisão semanal num bloco de até 1h30 no último dia de estudo da semana; simulado no maior dia.
 // - Partes de um mesmo tema perto uma da outra (até 2 ou 3 dias de estudo), nunca no mesmo dia.
+// - Conteúdo que não cabe (edital grande, prazo curto): reforço e reta final encolhem e devolvem tempo à teoria.
+// - 1ª volta escolhida pelo estudante (firstPassDays): a teoria fica nos dias até ela; depois, até a reta final, blocos de
+//   questões da matéria inteira.
 import { parseYmd, ymd } from './dates.ts';
 import { isNextPart } from './parts.ts';
 import { FULL_COVERAGE } from './simulado-scope.ts';
@@ -28,12 +31,14 @@ export const theoryGoal = (minutes: number, progress = 0) => {
   const p = GOAL_PHASES[progress < 1 / 3 ? 0 : progress < 2 / 3 ? 1 : 2]!;
   return Math.min(p.max, Math.max(p.min, Math.round(minutes / p.every)));
 };
-// Questões por hora nos blocos de reforço e de revisão final.
-const REINFORCE_PER_HOUR = 15;
+// Questões por hora nos blocos de reforço e de revisão final; na fase de questões depois da 1ª volta, 25 a 30 por bloco
+// de 75 min.
+const REINFORCE_PER_HOUR = 15, WHOLE_PER_HOUR = 22;
 
 export interface SubjectInput { name: string; core: boolean }
 // openEnded: plano sem prazo. examDate é só o fim da primeira volta, e o calendário não tem reta final nem simulados.
-export interface ScheduleInput { startDate: string; examDate: string; subjects: SubjectInput[]; openEnded?: boolean }
+// firstPassDays: dias corridos, desde o início, para ver todo o conteúdo (a 1ª volta); sem ele, a teoria vai até a reta final.
+export interface ScheduleInput { startDate: string; examDate: string; subjects: SubjectInput[]; openEnded?: boolean; firstPassDays?: number }
 // weight: prioridade da IA (1–5); level: nível do candidato (0 iniciante … 3 avançado); topics: o que cada bloco de teoria
 // cobre, em ordem; topicCount: tópicos do edital (mínimo de blocos); questions/stake: questões na prova e peso no edital;
 // minPct: nota mínima do bloco da prova (eliminatória); lawItems: quais itens de `topics` citam lei (para a lei seca);
@@ -49,7 +54,8 @@ export interface ScheduleConfig { hours: number[]; weeklyReview: boolean; lawRea
 // pente_fino: na reta final, revisão do que já foi estudado (para memorizar, pegadinhas, marcações e flashcards), sem teoria nova.
 export type BlockKind = 'theory' | 'consolidation' | 'final_review' | 'pente_fino' | 'lei_seca' | 'weekly_review';
 // item: no bloco de teoria, o índice do tópico/sessão da matéria; na lei seca, o da sessão relida; -1 nos demais.
-export interface Block { kind: BlockKind; subject: string; minutes: number; item: number; text: string; keyword: string; goal: number }
+// whole: bloco de questões da matéria inteira (fase de questões, depois da 1ª volta).
+export interface Block { kind: BlockKind; subject: string; minutes: number; item: number; text: string; keyword: string; goal: number; whole?: boolean }
 export type DayKind = '' | 'rest' | 'exam' | 'eve' | 'weekly_review' | 'simulado' | 'study';
 // goal: no dia todo de revisão semanal (dia curto), a meta das questões da semana.
 export interface ScheduledDay { text: string; hours: number; kind: DayKind; blocks: Block[]; light?: boolean; goal?: number }
@@ -57,6 +63,9 @@ export interface Week { title: string; days: ScheduledDay[] }
 export interface ScheduleSummary {
   weeks: number; studyDays: number; theory: number; consol: number; final: number; simulados: number; lawReading: number; hours: number;
   perSubject: { name: string; days: number }[];
+  // tight: o conteúdo não cabia com folga (reservas encolhidas); passEnd: fim da 1ª volta (último dia com teoria nova);
+  // whole: blocos da fase de questões.
+  tight?: boolean; passEnd?: string; whole?: number;
 }
 export interface Schedule { weeks: Week[]; startDate: string; config: ScheduleConfig; summary: ScheduleSummary }
 
@@ -109,6 +118,8 @@ export function subjectDemand(s: SubjectConfig) {
 }
 
 // Proporções pelo prazo: quanto mais perto da prova, menos teoria nova e mais questões, revisão e simulados.
+// Conteúdo apertado: reforço e reta final ficam com o mínimo, e o resto volta para a teoria.
+export const TIGHT_FINAL = 0.12, TIGHT_REINFORCE = 0.1;
 export function horizonShares(weeks: number, openEnded = false) {
   if (openEnded) return { final: 0, reinforce: 0, simuladoEvery: 0 };
   if (weeks >= 16) return { final: 0.12, reinforce: 0.1, simuladoEvery: 3 };
@@ -257,8 +268,13 @@ export function subjectTasks(name: string, topics: string[], n: number): TaskTex
   return out;
 }
 
-interface Slot { date: Date; week: number; hours: number; kind: DayKind; text: string; final: boolean; light: boolean; review: boolean; blocks: Block[]; goal?: number }
-interface Pending { slot: Slot; day: number; minutes: number; kind: BlockKind | 'flex' }
+interface Slot { date: Date; week: number; hours: number; kind: DayKind; text: string; final: boolean; light: boolean; review: boolean; blocks: Block[]; goal?: number; afterPass?: boolean }
+interface Pending { slot: Slot; day: number; minutes: number; kind: BlockKind | 'flex'; whole?: boolean }
+
+// Blocos que cabem no conteúdo (um por tópico do edital) e blocos de teoria possíveis nos dias dados, já sem o reforço:
+// dizem se o conteúdo cabe com folga.
+const blocksIn = (hours: number) => (hours * 60 >= SHORT_DAY ? splitDay(Math.round(hours * 60)).length : 0);
+export const contentBlocks = (cfg: ScheduleConfig, names: string[]) => names.reduce((a, n) => a + Math.max(1, cfg.subjects[n]!.topicCount ?? cfg.subjects[n]!.topics.length), 0);
 
 const NO_SLACK = Error('sem folga');
 // Com as questões da semana; sem folga (a teoria que sobra não cobre o edital) ou sem caber, o mesmo plano sem elas. No
@@ -291,12 +307,28 @@ function buildSchedule(input: ScheduleInput, rawConfig: unknown, practice: boole
   let study = slots.filter((s) => s.kind === 'study');
   if (study.length < names.length + 1) throw tooShort();
   const firstWeek = study[0]!.week, relWeek = (s: Slot) => s.week - firstWeek;
-  const share = horizonShares(study[study.length - 1]!.week - firstWeek + 1, input.openEnded);
+  const share = { ...horizonShares(study[study.length - 1]!.week - firstWeek + 1, input.openEnded) };
 
   // Véspera: revisão leve. Reta final: os últimos dias de estudo.
   if (!input.openEnded) Object.assign(study.pop()!, { kind: 'eve', text: 'Revisão leve e descanso' });
-  const finalN = study.length >= 15 ? Math.round(study.length * share.final) : 0;
+  // 1ª volta: a teoria vai até o dia anterior a passEnd (nunca além da reta final).
+  const passEnd = input.firstPassDays && !input.openEnded ? new Date(start.getFullYear(), start.getMonth(), start.getDate() + input.firstPassDays) : null;
+  // Folga: os blocos de teoria possíveis na janela da teoria (com as reservas normais) contra o conteúdo. Sem folga, as
+  // reservas encolhem: o reforço sempre; a reta final só sem 1ª volta escolhida (com ela, a teoria já tem o seu prazo).
+  const finalOf = (f: number) => (study.length >= 15 ? Math.round(study.length * f) : 0);
+  const windowOf = (f: number) => study.slice(0, study.length - finalOf(f)).filter((s) => !passEnd || s.date < passEnd);
+  const capacity = windowOf(share.final).reduce((a, s) => a + blocksIn(s.hours), 0) * (1 - share.reinforce);
+  const tight = !input.openEnded && capacity < contentBlocks(cfg, names);
+  if (tight) {
+    share.reinforce = Math.min(share.reinforce, TIGHT_REINFORCE);
+    if (!passEnd) share.final = Math.min(share.final, TIGHT_FINAL);
+  }
+  const finalN = finalOf(share.final);
   for (const s of study.slice(study.length - finalN)) s.final = true;
+  if (passEnd) {
+    for (const s of study) if (!s.final && s.date >= passEnd) s.afterPass = true;
+    if (!study.some((s) => !s.final && !s.afterPass)) throw Error('A 1ª volta precisa ter pelo menos um dia de estudo.');
+  }
   const byWeek = new Map<number, Slot[]>();
   for (const s of study) { if (!byWeek.has(s.week)) byWeek.set(s.week, []); byWeek.get(s.week)!.push(s); }
   // Simulados no maior dia da semana, só depois de ~70% do edital estudado (FULL_COVERAGE): antes disso a prova completa
@@ -305,7 +337,7 @@ function buildSchedule(input: ScheduleInput, rawConfig: unknown, practice: boole
   // daí, a cada 2 ou 3 semanas; na reta final, toda semana (menos a da prova).
   const examWeek = slots.find((s) => s.kind === 'exam')?.week;
   if (share.simuladoEvery && study.length >= 20) {
-    const theoryDays = study.filter((s) => !s.final), coveredBy = (w: number) => theoryDays.filter((s) => s.week < w).length / Math.max(1, theoryDays.length);
+    const theoryDays = study.filter((s) => !s.final && !s.afterPass), coveredBy = (w: number) => theoryDays.filter((s) => s.week < w).length / Math.max(1, theoryDays.length);
     let firstDue = -1;
     for (const [w, list] of byWeek) {
       const rel = w - firstWeek, inFinal = list.some((s) => s.final);
@@ -349,16 +381,17 @@ function buildSchedule(input: ScheduleInput, rawConfig: unknown, practice: boole
       parts.forEach((m, i) => blocks.push({ slot: s, day, minutes: m, kind: i === 0 && (parts.length > 1 || finalDay % 2 === 0) ? 'pente_fino' : 'final_review' }));
       finalDay++;
     }
+    else if (s.afterPass) for (const m of minutes < SHORT_DAY ? [minutes - law] : splitDay(minutes, law)) blocks.push({ slot: s, day, minutes: m, kind: 'consolidation', whole: true });
     else if (minutes < SHORT_DAY) blocks.push({ slot: s, day, minutes, kind: 'consolidation' });
     else for (const m of splitDay(minutes, law)) blocks.push({ slot: s, day, minutes: m, kind: 'flex' });
   });
   // Reforço espalhado a partir da 3ª semana; o resto é teoria, nunca menos de um bloco por matéria.
-  const flex = blocks.filter((b) => b.kind === 'flex'), short = blocks.filter((b) => b.kind === 'consolidation').length;
+  const flex = blocks.filter((b) => b.kind === 'flex'), short = blocks.filter((b) => b.kind === 'consolidation' && !b.whole).length;
   const eligible = flex.filter((b) => relWeek(b.slot) >= 2);
   const reinforceN = Math.max(0, Math.min(eligible.length, flex.length - names.length, Math.round((flex.length + short) * share.reinforce) - short));
   for (let k = 0; k < reinforceN; k++) eligible[Math.floor(((k + 0.5) * eligible.length) / reinforceN)]!.kind = 'consolidation';
   for (const b of flex) if (b.kind === 'flex') b.kind = 'theory';
-  for (const b of blocks) if (b.kind === 'consolidation' && blocks.filter((x) => x.kind === 'theory').length < names.length) b.kind = 'theory';
+  for (const b of blocks) if (b.kind === 'consolidation' && !b.whole && blocks.filter((x) => x.kind === 'theory').length < names.length) b.kind = 'theory';
   const theoryBlocks = blocks.filter((b) => b.kind === 'theory');
   if (theoryBlocks.length < names.length) throw tooShort();
 
@@ -399,7 +432,7 @@ function buildSchedule(input: ScheduleInput, rawConfig: unknown, practice: boole
   });
   keepPartsClose(theoryBlocks.map((b) => b.day), groups, assign, queues.map((q) => q.map((t) => t.text)));
   // Fase do bloco para a meta de questões: posição entre os dias de estudo antes da reta final.
-  const theoryDays = Math.max(1, study.filter((s) => !s.final).length);
+  const theoryDays = Math.max(1, study.filter((s) => !s.final && !s.afterPass).length);
   const out = new Map<Pending, Block>(), usedIn = new Map<Slot, number[]>(), phaseOf = new Map<Block, number>();
   theoryBlocks.forEach((b, k) => {
     const si = assign[k]!, t = queues[si]!.shift()!, phase = b.day / theoryDays;
@@ -435,10 +468,12 @@ function buildSchedule(input: ScheduleInput, rawConfig: unknown, practice: boole
     const order = interleave(apportion(demand, Math.max(list.length, names.length)));
     for (const b of list) {
       const si = pick(order, b.slot);
-      out.set(b, {
-        kind, subject: names[si]!, minutes: b.minutes, item: -1, keyword: WEAK_MARK, text: `${names[si]}: ${TEXT[kind]}`,
-        goal: kind === 'pente_fino' ? theoryGoal(b.minutes) : Math.round((b.minutes / 60) * REINFORCE_PER_HOUR),
-      });
+      out.set(b, b.whole
+        ? { kind, subject: names[si]!, minutes: b.minutes, item: -1, keyword: WEAK_MARK, text: `${names[si]}: questões da matéria toda`, goal: Math.round((b.minutes / 60) * WHOLE_PER_HOUR), whole: true }
+        : {
+          kind, subject: names[si]!, minutes: b.minutes, item: -1, keyword: WEAK_MARK, text: `${names[si]}: ${TEXT[kind]}`,
+          goal: kind === 'pente_fino' ? theoryGoal(b.minutes) : Math.round((b.minutes / 60) * REINFORCE_PER_HOUR),
+        });
     }
   }
   // Lei seca: relê os artigos de sessões já estudadas, no dia seguinte e uma semana depois (as mais cobradas, também um
@@ -481,7 +516,8 @@ function buildSchedule(input: ScheduleInput, rawConfig: unknown, practice: boole
     const days = slots.slice(w * 7, w * 7 + 7), all = days.flatMap((d) => d.blocks);
     const theory = all.filter((b) => b.kind === 'theory').length, final = all.filter((b) => b.kind === 'final_review' || b.kind === 'pente_fino').length;
     const subs = [...new Set(all.filter((b) => b.kind === 'theory').map((b) => b.subject))].slice(0, 3);
-    const phase = final > theory ? 'Reta final' : theory ? 'Teoria e questões' : 'Semana';
+    const whole = all.filter((b) => b.whole).length;
+    const phase = final > theory ? 'Reta final' : theory ? 'Teoria e questões' : whole ? 'Questões das matérias' : 'Semana';
     const title = days.some((d) => d.kind === 'exam') && !subs.length ? 'Semana da prova'
       : `${phase}${days.some((d) => d.light) ? ' (semana leve)' : ''}${subs.length ? ': ' + subs.join(', ') : ''}`;
     weeks.push({ title, days: days.map((d) => ({ text: d.text, hours: d.light ? Math.round(d.hours * LIGHT_FACTOR * 100) / 100 : d.hours, kind: d.kind, blocks: d.blocks, ...(d.light ? { light: true } : {}), ...(d.goal ? { goal: d.goal } : {}) })) });
@@ -491,6 +527,8 @@ function buildSchedule(input: ScheduleInput, rawConfig: unknown, practice: boole
     weeks: weeks.length, studyDays: slots.filter((s) => s.hours > 0).length, theory: of('theory'), consol: of('consolidation'), final: of('final_review'),
     simulados: slots.filter((s) => s.kind === 'simulado').length, lawReading: of('lei_seca'),
     hours: Math.round(weeks.flatMap((w) => w.days).reduce((a, d) => a + d.hours, 0)), perSubject: names.map((n, i) => ({ name: n, days: counts[i]! })),
+    ...(tight ? { tight } : {}),
+    ...(passEnd ? { passEnd: ymd(study.filter((s) => !s.final && !s.afterPass).pop()!.date), whole: allBlocks.filter((b) => b.whole).length } : {}),
   };
   return { weeks, startDate: ymd(monday), config: cfg, summary };
 }

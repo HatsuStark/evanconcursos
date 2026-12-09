@@ -134,7 +134,13 @@ Deno.serve(async (req) => {
         if (t) { t.attempts++; if (a.correct) t.correct++; }
       }
       const avoid = Array.isArray(body.avoid) ? (body.avoid as unknown[]).map(String).slice(0, 50) : [];
-      practiceFrom = pickPracticeTheme([...themes].map(([id, t]) => ({ id, ...t })), Date.now(), avoid)!;
+      // Reforço e fase de questões: o tema que a banca mais cobra sai mais vezes.
+      const incidence = new Map<string, number>();
+      if (reinforce) {
+        const { data: inc } = await auth.client.from('study_sessions').select('id, incidence').in('id', [...themes.keys()].slice(0, 500));
+        for (const r of inc ?? []) incidence.set(r.id as string, Number(r.incidence) || 2);
+      }
+      practiceFrom = pickPracticeTheme([...themes].map(([id, t]) => ({ id, ...t, incidence: incidence.get(id) })), Date.now(), avoid)!;
       // A busca segue como se a tarefa fosse a do tema sorteado (a matéria é lida logo abaixo).
       Object.assign(task, { session_id: practiceFrom, subject_id: themes.get(practiceFrom)!.subjectId });
       mark('tema-da-semana');

@@ -1,16 +1,16 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, Clock, Sparkles } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { LEVEL_NAMES, type PlanInputs } from '../../../shared/ai/plan.ts';
-import { ymd } from '../../../shared/domain/dates.ts';
+import { DAY_MS, parseYmd, ymd } from '../../../shared/domain/dates.ts';
 import { subjectEquivalence } from '../../../shared/domain/notice-diff.ts';
 import { isOpenEnded } from '../../../shared/domain/rounds.ts';
 import { DEFAULT_HOURS } from '../../../shared/domain/scheduler.ts';
 import { LawUpload } from '../components/LawUpload.tsx';
 import { Shell } from '../components/Shell.tsx';
 import { fmtDate, Steps, SubjectIcon } from '../components/ui.tsx';
-import { generatePlan, isNetworkError, resolveNoticeLaws, updatePlanFromNotice, useActivePlan, type GenProgress, type SubjectRow } from '../lib/plans.ts';
+import { generatePlan, isNetworkError, previewPlan, resolveNoticeLaws, updatePlanFromNotice, useActivePlan, usePlanSource, type GenProgress, type PlanPreview, type SubjectRow } from '../lib/plans.ts';
 import { useOwnLaws } from '../lib/legal.ts';
 import { filterLists, useDebounced } from '../lib/practice.ts';
 import { SearchSelect } from '../components/SearchSelect.tsx';
@@ -18,6 +18,9 @@ import { supabase } from '../lib/supabase.ts';
 import { unlistedNorms } from '../../../shared/legal/norms.ts';
 
 const DAYS = ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'];
+// Opções da 1ª volta (dias corridos para ver todo o edital); "Outro" aceita de 7 a 365.
+const PASS_OPTIONS = [30, 45, 60, 90];
+const n = (x: number) => x.toLocaleString('pt-BR');
 
 // Questionário: disponibilidade, nível por matéria e perfil. Gera (ou refaz) o cronograma com IA.
 export function QuestionnairePage() {
@@ -69,6 +72,10 @@ export function QuestionnairePage() {
     },
   });
   const [inputs, setInputs] = useState<PlanInputs | null>(null);
+  const source = usePlanSource(noticeId);
+  const [customPass, setCustomPass] = useState(false);
+  // Aviso antes de gerar: quanto do edital cabe com sessão completa (sem IA; recalcula a cada resposta).
+  const preview = useMemo(() => (inputs && source.data ? previewPlan(source.data, inputs) : null), [inputs, source.data]);
   const [progress, setProgress] = useState<GenProgress | null>(null);
   const [error, setError] = useState('');
   // Banca do próximo concurso (prova sem data): 'sim' abre a busca; só vale o nome escolhido na lista.
@@ -89,6 +96,7 @@ export function QuestionnairePage() {
       levels: Object.fromEntries(subjects.data.map((s) => [s.id, prev?.levels[s.id] ?? carried[s.id] ?? 1])),
       ...(prev?.skippedNorms?.length ? { skippedNorms: prev.skippedNorms } : {}),
       ...(prev?.board ? { board: prev.board } : {}),
+      ...(prev?.firstPassDays ? { firstPassDays: prev.firstPassDays } : {}),
     });
     if (prev?.board) { setBoardKnown(true); setBoardText(prev.board); }
   }, [subjects.data, existing.isLoading, existing.data, previous.isLoading, previous.data, previousId, inputs]);
@@ -211,6 +219,10 @@ export function QuestionnairePage() {
         </div>
       </div>
 
+      <FirstPass inputs={inputs} set={set} custom={customPass} setCustom={setCustomPass} openEnded={openEnded}
+        daysToExam={!openEnded && notice.data?.exam_date ? Math.round(((parseYmd(notice.data.exam_date)?.getTime() ?? 0) - (parseYmd(inputs.startDate)?.getTime() ?? 0)) / DAY_MS) : null}
+        preview={preview} />
+
       {noDate && (
         <div className="glass card" style={{ display: 'grid', gap: 12, marginTop: 16 }}>
           <h2 style={{ margin: 0, fontSize: 20 }}>A banca do próximo concurso já está definida?</h2>
@@ -283,5 +295,67 @@ export function QuestionnairePage() {
         {error && <span className="error" role="alert">{error}</span>}
       </div>
     </Shell>
+  );
+}
+
+// 1ª volta: em quantos dias o estudante quer ver todo o edital, com o aviso do que cabe (sessão completa ou visão geral).
+function FirstPass({ inputs, set, custom, setCustom, openEnded, daysToExam, preview }: {
+  inputs: PlanInputs; set: (patch: Partial<PlanInputs>) => void; custom: boolean; setCustom: (v: boolean) => void;
+  openEnded: boolean; daysToExam: number | null; preview: PlanPreview | null;
+}) {
+  // Com prova marcada, a 1ª volta termina antes da reta final: opções que passam disso ficam de fora.
+  const max = daysToExam === null ? 365 : Math.max(7, Math.floor(daysToExam * 0.8));
+  const options = PASS_OPTIONS.filter((d) => d <= max);
+  const chosen = inputs.firstPassDays;
+  const isCustom = custom || (!!chosen && !options.includes(chosen));
+  return (
+    <div className="glass card" style={{ display: 'grid', gap: 12, marginTop: 16 }}>
+      <h2 style={{ margin: 0, fontSize: 20 }}>Em quanto tempo quer ver todo o edital?</h2>
+      <p className="muted small" style={{ margin: 0 }}>
+        {openEnded
+          ? 'No automático, a primeira volta dura o que o conteúdo pede. Com um prazo, os temas mais cobrados vêm primeiro, os pouco cobrados vão em visão geral e, depois, o plano segue com questões e revisões pelo seu desempenho.'
+          : 'No automático, a teoria vai até a reta final. Com um prazo, os temas mais cobrados vêm primeiro, os pouco cobrados vão em visão geral e, depois, vêm blocos de questões da matéria toda até a prova.'}
+      </p>
+      <div className="segmented" role="radiogroup" aria-label="Prazo da primeira volta">
+        <button type="button" role="radio" aria-checked={!chosen && !custom} className={!chosen && !custom ? 'on' : ''} onClick={() => { setCustom(false); set({ firstPassDays: undefined }); }}>Automático</button>
+        {options.map((d) => (
+          <button key={d} type="button" role="radio" aria-checked={chosen === d && !custom} className={chosen === d && !custom ? 'on' : ''} onClick={() => { setCustom(false); set({ firstPassDays: d }); }}>{d} dias</button>
+        ))}
+        <button type="button" role="radio" aria-checked={isCustom} className={isCustom ? 'on' : ''} onClick={() => { setCustom(true); if (!chosen) set({ firstPassDays: Math.min(max, 120) }); }}>Outro</button>
+      </div>
+      {isCustom && (
+        <label className="field" style={{ maxWidth: 220 }}>Dias para a 1ª volta
+          <input className="input" type="number" min={7} max={max} value={chosen ?? ''}
+            onChange={(e) => { const v = Math.round(Number(e.target.value)); set({ firstPassDays: v >= 7 ? Math.min(max, v) : undefined }); }} />
+        </label>
+      )}
+      <PassNotice preview={preview} chosen={chosen} />
+    </div>
+  );
+}
+
+function PassNotice({ preview, chosen }: { preview: PlanPreview | null; chosen?: number }) {
+  if (!preview) return null;
+  if (preview.error) return <div className="warning-card" role="status"><AlertTriangle /><span>{preview.error}</span></div>;
+  const after = preview.passEnd ? ` Depois de ${preview.passEnd.split('-').reverse().join('/')}, ${n(preview.whole ?? 0)} blocos de questões da matéria toda até a reta final.` : '';
+  if (!preview.compact) {
+    return <p className="small" style={{ margin: 0 }}>Cabe com folga: os cerca de {n(preview.need)} temas do edital com sessão completa.{after}</p>;
+  }
+  if (preview.full <= 0) {
+    return (
+      <div className="warning-card" role="status"><AlertTriangle />
+        <span><strong>Não cabe nem em visão geral.</strong> São cerca de {n(preview.need)} temas para pouco tempo de estudo{chosen ? ' na 1ª volta' : ''}. Aumente as horas{chosen ? ' ou os dias da 1ª volta' : ''}.</span>
+      </div>
+    );
+  }
+  const gain = preview.fullPlusHour - preview.full;
+  return (
+    <div className="warning-card" role="status"><AlertTriangle />
+      <span>
+        <strong>O edital não cabe com folga{chosen ? ` em ${chosen} dias` : ''}.</strong> Cerca de {n(preview.full)} temas terão sessão completa (os mais cobrados pela banca, primeiro) e {n(preview.overview)} irão em visão geral, só com o essencial.
+        {!chosen && preview.tight ? ' Reforço e reta final ficam menores para dar tempo de ver tudo.' : ''}{after}
+        {gain > 0 ? ` Com 1 h a mais por dia, seriam cerca de ${n(Math.min(preview.need, preview.fullPlusHour))} temas completos.` : ''}
+      </span>
+    </div>
   );
 }

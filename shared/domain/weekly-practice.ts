@@ -6,11 +6,13 @@ import { DAY_MS } from './dates.ts';
 export const RECENT_DAYS = 7, RECENT_SHARE = 0.7;
 
 // id: sessão de estudo (a de origem, no aprofundamento); doneAt: quando a teoria foi concluída (a mais recente);
-// attempts/correct: questões respondidas no tema.
-export interface PracticeTheme { id: string; doneAt: string; attempts: number; correct: number }
+// attempts/correct: questões respondidas no tema; incidence: quanto a banca cobra (1 a 3; nos blocos de reforço e na fase
+// de questões da matéria toda).
+export interface PracticeTheme { id: string; doneAt: string; attempts: number; correct: number; incidence?: number }
 
-// Peso pelo desempenho: de 0,5 (acerta tudo) a 1,5 (erra tudo); tema sem questões, 1.
-export const themeWeight = (t: PracticeTheme) => 1.5 - (t.correct + 1) / (t.attempts + 2);
+// Peso pelo desempenho: de 0,5 (acerta tudo) a 1,5 (erra tudo); tema sem questões, 1. Com a cobrança, o muito cobrado vale
+// 1,5 vez o médio e o pouco cobrado, metade.
+export const themeWeight = (t: PracticeTheme) => (1.5 - (t.correct + 1) / (t.attempts + 2)) * ((t.incidence ?? 2) / 2);
 
 export function pickPracticeTheme(themes: PracticeTheme[], now: number, avoid: string[] = [], rand: () => number = Math.random): string | null {
   if (!themes.length) return null;

@@ -216,3 +216,52 @@ describe('questões da semana na revisão semanal', () => {
     for (const { b } of list) { expect(b.goal).toBe(0); expect(b.minutes).toBeLessThanOrEqual(90); }
   });
 });
+
+describe('conteúdo apertado e 1ª volta escolhida', () => {
+  const subjects = ['Civil', 'Penal', 'Português', 'Constitucional'].map((name, i) => ({ name, core: i !== 2 }));
+  const cfgOf = (topicCount: number): ScheduleConfig => ({
+    hours: [3, 3, 3, 3, 3, 3, 0], weeklyReview: true,
+    subjects: Object.fromEntries(subjects.map((s) => [s.name, { weight: 3, level: 1, topics: [], topicCount, questions: 20 }])),
+  });
+  const blocksOf = (r: ReturnType<typeof generateSchedule>) => r.weeks.flatMap((w) => w.days.flatMap((d) => d.blocks));
+  const input: ScheduleInput = { startDate: '2027-01-04', examDate: '2027-03-07', subjects };
+
+  it('edital grande em prazo curto: reforço e reta final encolhem e a teoria cresce', () => {
+    const loose = generateSchedule(input, cfgOf(3)), tight = generateSchedule(input, cfgOf(60));
+    expect(loose.summary.tight).toBeUndefined();
+    expect(tight.summary.tight).toBe(true);
+    expect(tight.summary.theory).toBeGreaterThan(loose.summary.theory);
+    expect(tight.summary.consol).toBeLessThan(loose.summary.consol);
+    expect(tight.summary.final).toBeLessThanOrEqual(loose.summary.final);
+  });
+
+  it('1ª volta de 30 dias: teoria só até ela; depois, questões da matéria toda até a reta final', () => {
+    const r = generateSchedule({ ...input, firstPassDays: 30 }, cfgOf(20));
+    const cut = '2027-02-03';
+    expect(r.summary.passEnd! < cut).toBe(true);
+    const days = r.weeks.flatMap((w) => w.days).map((d, i) => ({ d, date: new Date(2027, 0, 4 + i) }));
+    const iso = (x: Date) => `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`;
+    for (const { d, date } of days) for (const b of d.blocks) {
+      if (b.kind === 'theory') expect(iso(date) < cut).toBe(true);
+    }
+    const whole = blocksOf(r).filter((b) => b.whole);
+    expect(whole.length).toBe(r.summary.whole);
+    expect(whole.length).toBeGreaterThan(10);
+    for (const b of whole) {
+      expect(b.kind).toBe('consolidation');
+      expect(b.text).toMatch(/questões da matéria toda/);
+      expect(b.goal).toBeGreaterThanOrEqual(20);
+    }
+  });
+
+  it('1ª volta escolhida comprime a teoria em relação ao plano automático', () => {
+    const auto = generateSchedule(input, cfgOf(20)), pass = generateSchedule({ ...input, firstPassDays: 30 }, cfgOf(20));
+    expect(pass.summary.theory).toBeLessThan(auto.summary.theory);
+    expect(auto.summary.whole).toBeUndefined();
+    expect(pass.summary.passEnd).toBeDefined();
+  });
+
+  it('1ª volta sem dia de estudo é recusada', () => {
+    expect(() => generateSchedule({ ...input, firstPassDays: 0.5 }, cfgOf(5))).toThrow();
+  });
+});

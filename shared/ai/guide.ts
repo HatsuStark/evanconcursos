@@ -3,7 +3,7 @@
 import { z } from 'zod';
 import { MARK_RULE, missingMark } from './marks.ts';
 import { casesText, cleanCases } from './guide-cases.ts';
-import { roleContext } from './plan.ts';
+import { isViewTitle, roleContext } from './plan.ts';
 import { type Court, type PrecedentKind, unverifiedPrecedents } from '../legal/juris.ts';
 import { findLawRefs, inRanges, type LawRef } from '../legal/refs.ts';
 import { lawByKey, type LawEntry } from '../legal/registry.ts';
@@ -244,6 +244,11 @@ export function trimReview<G extends Partial<Guide>>(g: G): G {
 const FULL_TEXT = `- Ordem didática: do conceito e da regra geral para as exceções e os detalhes; cada seção explica, põe o aluno para aplicar a regra (casos) e destaca o que a prova costuma perguntar. Priorize o que mais cai: seção de prioridade alta ganha mais texto, a de baixa só o essencial.
 - secoes: 3 a 6 seções; quadros: 1 ou 2.
 - objetivos e esquema: curtos; o esquema é o mapa mental do tema, na ordem das seções.`;
+// Visão geral (sessão que junta temas pouco cobrados, no prazo curto): uma seção curta por tema, só o essencial. Não muda a
+// versão do prompt; o título "Visão geral: …" já entra na chave do cache.
+const VIEW_TEXT = `- Visão geral: a sessão junta temas pouco cobrados pela banca, para o aluno ver o essencial de cada um sem gastar o tempo dos mais cobrados.
+- secoes: uma por tema do título (2 a 4), cada uma curta: a regra geral, o que mais cai e a pegadinha mais comum. Prioridade média ou baixa. Sem detalhes raros.
+- quadros: 0 ou 1. objetivos e esquema: curtos, um ramo por tema.`;
 // As questões e perguntas do fim ficaram poucas: a prática principal está nos casos, no meio do texto.
 const FULL_PRACTICE = `- questoes: 2, cobrando o ponto mais importante do tema que junte duas seções; perguntas: 3.`;
 const DEEP_TEXT = `- Aprofundamento: o aluno já estudou o tema e resolveu questões. Não repita definições nem a regra geral: no máximo uma frase de lembrete por seção.
@@ -288,7 +293,7 @@ const REVIEW_RULES = `- Revisão curta: nada de texto corrido nem questões de f
 // chamada só.
 // stage: instrução da etapa quando o texto é escrito em partes (guideStage, reviewStage); substitui a da parte.
 export function guidePrompt(p: { depth: GuideDepth; banca: string; cargo: string; subject: string; title: string; topics: string[]; law: GuideSource[]; juris?: GuideJuris[]; fontes?: GuideSource[]; boardQuestions?: BoardQuestion[]; format?: string; duties?: string; otherRoles?: string[]; part?: 'texto' | 'pratica'; stage?: string; notes?: string[] }) {
-  const full = p.depth !== 'revisao', deep = p.depth === 'aprofundamento', board = p.boardQuestions ?? [], ce = /certo/i.test(p.format ?? '');
+  const full = p.depth !== 'revisao', deep = p.depth === 'aprofundamento', view = p.depth === 'completa' && isViewTitle(p.title), board = p.boardQuestions ?? [], ce = /certo/i.test(p.format ?? '');
   const juris = p.juris ?? [], fontes = p.fontes ?? [];
   const texto = !full || p.part !== 'pratica', pratica = !full || p.part !== 'texto';
   const step = p.stage ? p.stage : !full ? '' : p.part === 'texto'
@@ -314,7 +319,7 @@ ${juris.length
     : '- Não cite jurisprudência, súmulas, autores ou posições doutrinárias. Não invente leis, prazos ou números.'}
 - Siga o texto da lei fornecido; ele é a versão vigente.
 ${fontes.length ? '- Trechos de obras abertas: use como referência do conteúdo e, quando divergirem da sua memória, siga os trechos. Explique com suas palavras, sem copiar frases, e cite a obra no formato do colchete (ex.: "Guia do Writer 7.1, p. 45") onde seguir uma explicação dela.' : ''}
-${!full ? REVIEW_RULES : [texto && (deep ? DEEP_TEXT : FULL_TEXT), pratica && (deep ? DEEP_PRACTICE : FULL_PRACTICE)].filter(Boolean).join('\n')}
+${!full ? REVIEW_RULES : [texto && (deep ? DEEP_TEXT : view ? VIEW_TEXT : FULL_TEXT), pratica && (deep ? DEEP_PRACTICE : FULL_PRACTICE)].filter(Boolean).join('\n')}
 ${full ? VOICE_RULES : REVIEW_VOICE}
 ${full && texto ? CASE_RULES(ce, p.banca) : ''}
 ${texto ? '- quadros: compare só o que a banca costuma confundir (espécies, prazos, requisitos, diferenças entre institutos). Sem quadro se o tema não tiver o que comparar.' : ''}
