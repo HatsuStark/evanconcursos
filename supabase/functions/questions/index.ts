@@ -28,6 +28,7 @@ import {
   equalIncidence, EXPLAIN_PROMPT_VERSION, Explanation, explainPrompt, explanationJsonSchema, inTurn, measureIncidence, planPicks,
   DEEP_DIFFICULTIES, materiaOf, orgaoKeyword, QMAP_PROMPT_VERSION, recentMinYear, roleKeyword, searchFilters, SESSION_ASSUNTOS, SESSION_DIFFICULTIES, type Incidence, type SessionFilter,
 } from '../../../shared/qbank/map.ts';
+import { hedged } from '../../../shared/ai/hedge.ts';
 import { HINT_PROMPT_VERSION, Hints, hintSteps, hintsJsonSchema, hintsPrompt } from '../../../shared/qbank/hints.ts';
 import { conceptKey, MNEMONIC_PROMPT_VERSION, MnemonicChoice, mnemonicJsonSchema, mnemonicPrompt, pickExisting } from '../../../shared/qbank/mnemonic.ts';
 import { adminClient, CORS, json, logUsage, requireUser } from '../_shared/http.ts';
@@ -42,6 +43,11 @@ const RELEVANCE_ROUNDS = 3;
 // Questões inéditas da IA levam até ~55 s (casos concretos, com questões reais de modelo): só começam se ainda houver tempo
 // antes do limite da função (150 s): 60 s de busca + 75 s de geração.
 const GENERATE_BEFORE_MS = 60_000, GENERATE_TIMEOUT_MS = 75_000;
+// Aluno esperando a IA (nada para mostrar): pede só as que faltam (sem o mínimo de 3, ~metade do tempo), com pedido em dobro
+// passado GENERATE_HEDGE_MS, e o lote cheio sai em paralelo para os próximos pedidos. Medição de 14 dias até 08/12/2026: só
+// 1 geração em segundo plano; 105 buscas acima de 30 s, todas com o aluno esperando (~2 mil tokens de raciocínio cada).
+// REFILL_MIN: banco esgotado no tema e menos que isso de inéditas da IA guardadas: gera o próximo lote depois da resposta.
+const GENERATE_HEDGE_MS = 30_000, REFILL_MIN = 3;
 // Pedido sem questão que espera a geração de outro pedido do mesmo tema: confere a cada 3 s. Trava mais velha que o limite
 // da função é de pedido que morreu sem soltar.
 const GENERATE_POLL_MS = 3_000, LOCK_STALE_MS = 150_000;
@@ -418,7 +424,8 @@ Deno.serve(async (req) => {
     // reaproveita. Sem nenhuma, o pedido espera: a geração dele ou a de outro pedido do mesmo tema (trava por tema).
     // Jurisprudência como fonte das inéditas: só no nível superior, como na apostila.
     const withJuris = notice?.education_level === 'Superior';
-    const generated = async (n: number, inBackground: boolean): Promise<PublicQuestion[]> => {
+    // refill: só garante estoque (gera um lote em segundo plano se houver menos que REFILL_MIN inéditas guardadas no tema).
+    const generated = async (n: number, inBackground: boolean, refill = false): Promise<PublicQuestion[]> => {
       const { data: nt } = await auth.client.from('notices').select('board, role_name, role_duties, structure').eq('id', subject.notice_id).single();
       const cargo = String(nt?.role_name ?? '');
       // Específicas e tema sobre o cargo: as questões de um cargo não servem a outro.
@@ -443,6 +450,19 @@ Deno.serve(async (req) => {
         return reuse;
       };
       const all = await madeAll();
+      const unlock = () => admin.from('qbank_generation_locks').delete().eq('theme', theme).then(() => {}, () => {});
+      // Geração em segundo plano, registrada à parte, com o tempo dela.
+      const track = (job: Promise<unknown>) => {
+        const t0 = Date.now();
+        background = job.then(() => logUsage(admin, {
+          ownerId: auth.user.id, operation: 'qbank_generate', model, promptVersion: GENERATED_PROMPT_VERSION,
+          usage: genUsage.inputTokens ? genUsage : null, latencyMs: Date.now() - t0, status: 'ok',
+        })).catch(() => {});
+      };
+      if (refill) {
+        if (all.filter((q) => !seen.has(q.qid)).length < REFILL_MIN && await lockTheme(theme)) track(create(all, GENERATED_MAX, genUsage, nt, cargo, theme, style).finally(unlock));
+        return [];
+      }
       const reuse = pick(all);
       if (reuse.length >= n) return reuse;
       // Outro pedido já gera este tema: com questão na tela, segue sem esperar; sem nenhuma, espera as dele.
@@ -458,17 +478,17 @@ Deno.serve(async (req) => {
         timedOut = true;
         return [];
       }
-      const job = create(all, n - reuse.length, inBackground ? genUsage : usage, nt, cargo, theme, style)
-        .finally(() => admin.from('qbank_generation_locks').delete().eq('theme', theme).then(() => {}, () => {}));
       if (inBackground) {
-        const t0 = Date.now();
-        background = job.then(() => logUsage(admin, {
-          ownerId: auth.user.id, operation: 'qbank_generate', model, promptVersion: GENERATED_PROMPT_VERSION,
-          usage: genUsage.inputTokens ? genUsage : null, latencyMs: Date.now() - t0, status: 'ok',
-        })).catch(() => {});
+        track(create(all, n - reuse.length, genUsage, nt, cargo, theme, style).finally(unlock));
         return reuse;
       }
-      const fresh = (await job).slice(0, n - reuse.length);
+      // Aluno esperando: só as que faltam, com pedido em dobro; o lote cheio, em paralelo, abastece os próximos pedidos. Se a
+      // rápida não render nada, fica com o lote.
+      const fill = create(all, GENERATED_MAX, genUsage, nt, cargo, theme, style).finally(unlock);
+      track(fill);
+      let fresh = await create(all, n - reuse.length, usage, nt, cargo, theme, style, true);
+      if (!fresh.length) fresh = (await fill).filter((q) => !seen.has(q.qid));
+      fresh = fresh.slice(0, n - reuse.length);
       for (const q of fresh) seen.add(q.qid);
       return [...reuse, ...fresh];
     };
@@ -484,7 +504,8 @@ Deno.serve(async (req) => {
       return !!data?.length;
     };
     // Gera um lote de inéditas e grava no banco (servem a este pedido, ao próximo e a outros estudantes do mesmo tema).
-    const create = async (all: PublicQuestion[], missing: number, u: GeminiUsage, nt: { board?: unknown; role_duties?: unknown; structure?: unknown } | null, cargo: string, theme: string, style: BancaStyle): Promise<PublicQuestion[]> => {
+    // waiting: o aluno espera por estas: exatamente as que faltam (sem o mínimo de 3) e pedido em dobro.
+    const create = async (all: PublicQuestion[], missing: number, u: GeminiUsage, nt: { board?: unknown; role_duties?: unknown; structure?: unknown } | null, cargo: string, theme: string, style: BancaStyle, waiting = false): Promise<PublicQuestion[]> => {
       try {
         const { data: ss } = await auth.client.from('study_sessions').select('topic_ids').eq('id', sid).single();
         const { data: tt } = ss?.topic_ids?.length ? await auth.client.from('notice_topics').select('id, text').in('id', ss.topic_ids) : { data: [] };
@@ -516,7 +537,7 @@ Deno.serve(async (req) => {
         });
         const alts = (q: PublicQuestion) => /certo/i.test(String(q.tipo ?? '')) ? [] : q.alternativas.map((a) => a.texto);
         // Pelo menos 3 por vez: as que sobram servem ao próximo lote e a outros estudantes.
-        const k = Math.min(GENERATED_MAX, Math.max(3, missing));
+        const k = Math.min(GENERATED_MAX, waiting ? Math.max(1, missing) : Math.max(3, missing));
         // O que já foi cobrado no tema: as desta versão e banca (all) e as de versões anteriores e de outras bancas do mesmo
         // tema, que a chave nova não enxergava (a v7 repetiu o caso e a resposta de uma questão da v5).
         const { data: older } = await admin.from('qbank_questions').select('qid, payload, gabarito').in('payload->>ia_tema', themeFamily(theme))
@@ -524,10 +545,11 @@ Deno.serve(async (req) => {
         const mine = new Set(all.map((q) => q.qid));
         const prior = (older ?? []).filter((r) => !mine.has(r.qid as string)).map((r) => ({ q: r.payload as PublicQuestion, gab: String(r.gabarito ?? '') }));
         const covered = [...prior.map(({ q, gab }) => ({ q, gab })), ...all.map((q) => ({ q, gab: madeKeys.get(q.qid) ?? '' }))];
-        const r = await generateJson({ apiKey, model, schema: GeneratedQuestions, jsonSchema: generatedJsonSchema(), temperature: 0.5, timeoutMs: GENERATE_TIMEOUT_MS,
+        const call = () => generateJson({ apiKey, model, schema: GeneratedQuestions, jsonSchema: generatedJsonSchema(), temperature: 0.5, timeoutMs: GENERATE_TIMEOUT_MS,
           parts: [{ text: generatedPrompt({ banca: String(nt?.board ?? ''), cargo, subject: subject.name, title: sess!.title, keyword: sess!.keyword ?? '',
             law, format, n: k, avoid: covered.slice(-40).map(({ q, gab }) => coveredLine(q.enunciado, alts(q), gab)), examples,
             juris, guide: guide ? guideDigest(guide.content) : '', duties: String(nt?.role_duties ?? ''), otherRoles: ((nt?.structure as { otherRoles?: string[] } | null)?.otherRoles ?? []).map(String) }) }] });
+        const r = waiting ? await hedged(call, GENERATE_HEDGE_MS) : await call();
         u.inputTokens += r.usage.inputTokens; u.outputTokens += r.usage.outputTokens; u.thinkingTokens += r.usage.thinkingTokens;
         // Português no molde da banca: cada questão traz o próprio trecho, e a alternativa que cita passagem fora dele derruba a questão.
         const trecho = needsTrecho(style, styleKind(themeKind({ subject: subject.name, title: sess!.title, law }), subject.name, sess!.title));
@@ -679,6 +701,9 @@ Deno.serve(async (req) => {
     ];
     const room = generatedRoom({ missing: count - result.length, sessionQids: [...new Set(sessionQids)], apiDry: apiDry && !timedOut, empty: !result.length });
     if (sess && room > 0 && Date.now() - started < GENERATE_BEFORE_MS) { result.push(...await generated(room, result.length > 0)); mark(`ia:${room}`); }
+    // Banco esgotado no tema: o próximo lote da IA já sai agora, enquanto o aluno responde estas (antes, o pedido seguinte
+    // esperava a geração inteira).
+    if (sess && apiDry && !timedOut && result.length && !background && Date.now() - started < GENERATE_BEFORE_MS) { await generated(0, true, true); mark('ia:estoque'); }
     // O registro de uso fica para depois da resposta: o estudante não espera por ele.
     EdgeRuntime.waitUntil(log('qbank_fetch', 'ok', result.length ? undefined : missNote(timedOut ? 'demorou' : 'esgotado-dificeis')).catch(() => {}));
     if (background) EdgeRuntime.waitUntil(background);
