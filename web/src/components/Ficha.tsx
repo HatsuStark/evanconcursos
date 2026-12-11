@@ -22,7 +22,7 @@ const plain = (t: string) => t.replace(/\*\*/g, '');
 
 // Ficha de uma página da revisão curta (review-v4): conceito-chave, 4 blocos em volta do ícone do tema, síntese em
 // fórmula e os quadros de prova. Campo vazio (a conferência pode ter tirado) não aparece.
-export function Ficha({ title, f, banca }: { title: string; f: FichaData; banca?: string }) {
+export function Ficha({ title, f, banca, big }: { title: string; f: FichaData; banca?: string; big?: boolean }) {
   const tile = (icon: LucideIcon, label: string, body: ReactNode, tone: 'dark' | 'red' = 'dark', wide = false) => {
     const I = icon;
     return (
@@ -33,7 +33,7 @@ export function Ficha({ title, f, banca }: { title: string; f: FichaData; banca?
     );
   };
   return (
-    <div className="ficha">
+    <div className={`ficha${big ? ' big' : ''}`}>
       <header className="fc-head">
         <h3>{title}</h3>
         {f.subtitulo && <p>{f.subtitulo}</p>}

@@ -1,7 +1,11 @@
 // Revisão curta em cartões: transforma a folha de memorização em uma sequência curta de cartões. Os de recordação
 // (perguntas, gatilhos, mnemônicos e "para memorizar" com número, prazo ou termo destacado, que vira lacuna) escondem a
 // resposta; os de leitura (o resto do "para memorizar" e as pegadinhas) só passam.
+// Com ficha (review-v4), os cartões saem primeiro dela: como cai, pegadinha, distinção e exemplo pedem resposta; cada
+// frase dos blocos vira lacuna no termo destacado; a síntese só passa.
 // A memória do aluno (o que já sabe, o que não lembrou, o que já leu) muda a seleção e a ordem da próxima vez.
+
+import type { Ficha } from '../ai/guide.ts';
 
 export type ReviewCardType = 'recall' | 'cue' | 'mnemo' | 'cloze' | 'memo' | 'trap';
 export interface ReviewCard {
@@ -9,6 +13,8 @@ export interface ReviewCard {
   front: string;            // pergunta, pista, alvo do mnemônico, frase com lacuna ou texto de leitura
   back?: string;            // resposta (recordação); na lacuna, a frase inteira com o trecho escondido em **…**
   mnemonic?: string;        // sigla do mnemônico
+  label?: string;           // rótulo no estilo da ficha ("Como cai na questão", nome do bloco); sem ele, o do tipo
+  tone?: 'dark' | 'red';    // cor do rótulo da ficha
 }
 export interface ReviewSheet {
   perguntas?: { pergunta: string; resposta: string }[];
@@ -16,6 +22,7 @@ export interface ReviewSheet {
   mnemonicos?: { alvo: string; mnemonico: string; explicacao: string }[];
   memorizar?: string[];
   pegadinhas?: string[];
+  ficha?: Ficha;
 }
 export interface ReviewMemory { known: string[]; missed: string[]; seen: string[] }
 export const emptyMemory = (): ReviewMemory => ({ known: [], missed: [], seen: [] });
@@ -68,7 +75,20 @@ export function allReviewCards(s: ReviewSheet): ReviewCard[] {
   const clozes = memoTexts.flatMap((t) => { const c = clozeOf(t); return c ? [card('cloze', c.front, { back: c.back })] : []; });
   const memos = memoTexts.filter((t) => !clozeOf(t)).map((t) => card('memo', t));
   const traps = (s.pegadinhas ?? []).map(clean).filter(Boolean).map((t) => card('trap', t));
-  return [...interleave([cues, recalls, mnemos, clozes]), ...interleave([memos, traps])];
+  const f = s.ficha;
+  if (!f) return [...interleave([cues, recalls, mnemos, clozes]), ...interleave([memos, traps])];
+  const fAsks = [
+    clean(f.como_cai.afirmacao) && card('recall', `Julgue: ${clean(f.como_cai.afirmacao)}`, { back: `**${f.como_cai.gabarito}.** ${clean(f.como_cai.explicacao)}`, label: 'Como cai na questão', tone: 'dark' }),
+    clean(f.pegadinha.explicacao) && card('recall', `Julgue: ${clean(f.pegadinha.frase)}`, { back: `**Errado.** ${clean(f.pegadinha.explicacao)}`, label: 'Pegadinha', tone: 'red' }),
+    clean(f.distincao.explicacao) && card('recall', `Qual a diferença? ${clean(f.distincao.termos)}`, { back: clean(f.distincao.explicacao), label: 'Distinção essencial', tone: 'dark' }),
+    clean(f.exemplo.solucao) && card('recall', `${clean(f.exemplo.situacao)} Qual a solução?`, { back: clean(f.exemplo.solucao), label: 'Exemplo curto', tone: 'dark' }),
+  ].filter((c): c is ReviewCard => !!c);
+  const blocks = interleave(f.blocos.map((b, i) => b.itens.flatMap((t) => {
+    const c = clozeOf(clean(t));
+    return c ? [card('cloze', c.front, { back: c.back, label: b.titulo.replace(/\*\*/g, ''), tone: i % 3 === 0 ? 'dark' as const : 'red' as const })] : [];
+  })));
+  const synth = clean(f.sintese) ? [card('memo', f.sintese.replace(/\*\*/g, ''), { label: 'Síntese', tone: 'dark' })] : [];
+  return [...interleave([fAsks, blocks, cues, mnemos, recalls, clozes]), ...interleave([synth, memos, traps])];
 }
 
 // Sequência do dia: sai o que o aluno já sabe; o que ele não lembrou vem primeiro; dos cartões de leitura, os ainda não

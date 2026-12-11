@@ -77,4 +77,20 @@ describe('review cards', () => {
     expect(suggestVerdict(2, 5)).toBe('esqueci');
     expect(suggestVerdict(0, 0)).toBe('lembrei');
   });
+  it('com ficha: cartões da ficha primeiro (julgue, pegadinha, distinção, exemplo, lacunas dos blocos), síntese como leitura', () => {
+    const ficha = {
+      subtitulo: 's', conceito_chave: 'c', icone: 'lei' as const,
+      blocos: [{ titulo: 'Registro de ponto', icone: 'pessoa' as const, itens: ['Registro **biométrico** na entrada', 'Sem destaque nenhum'] }],
+      sintese: 'A + B → C', como_cai: { afirmacao: 'Pode ceder a senha.', explicacao: 'É vedado (art. 49).', gabarito: 'Errado' as const },
+      distincao: { termos: 'A × B', explicacao: 'diferença' }, exemplo: { situacao: 'Esqueceu o ponto.', solucao: 'Não pode.' },
+      pegadinha: { frase: '"Ponto por assinatura."', explicacao: 'Exige biometria.' }, passo_mental: [], para_fixar: [],
+    };
+    const all = allReviewCards({ ficha, gatilhos: [{ pista: 'P?', resposta: 'R.' }] });
+    expect(all.slice(0, 3).map((c) => c.label)).toEqual(['Como cai na questão', 'Registro de ponto', undefined]);
+    expect(all[0]!.back).toBe('**Errado.** É vedado (art. 49).');
+    expect(all.find((c) => c.type === 'cloze')!.front).toBe(`Registro ${CLOZE_BLANK} na entrada`);
+    expect(all.map((c) => c.label)).toEqual(expect.arrayContaining(['Pegadinha', 'Distinção essencial', 'Exemplo curto', 'Síntese']));
+    expect(all.at(-1)).toMatchObject({ type: 'memo', label: 'Síntese' });
+    expect(all.filter((c) => c.label === 'Registro de ponto')).toHaveLength(1);
+  });
 });

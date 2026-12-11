@@ -1,4 +1,4 @@
-import { BookOpen, GalleryHorizontal, Info, CheckCircle2, Headphones, Landmark, Printer, Sparkles } from 'lucide-react';
+import { BookOpen, GalleryHorizontal, Info, CheckCircle2, Headphones, Landmark, Printer, ScrollText, Sparkles } from 'lucide-react';
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { dropHotDisclaimer } from '../../../shared/ai/hot.ts';
 import { missingMark, splitMarks } from '../../../shared/ai/marks.ts';
@@ -114,6 +114,7 @@ function CaseCard({ c, chosen, onChoose, cite }: { c: GuideCase; chosen: number 
 export function GuidePanel({ taskId, hasSession, initialDepth = 'completa', onGoQuestions }: { taskId: string; hasSession: boolean; initialDepth?: 'completa' | 'revisao' | 'aprofundamento'; onGoQuestions?: () => void }) {
   const [depth, setDepth] = useState(initialDepth);
   const [sheetView, setSheetView] = useState(false); // revisão curta: folha completa em vez dos cartões
+  const [cardsOn, setCardsOn] = useState(false); // revisão curta com ficha: cartões pedidos pelo botão
   const [guide, setGuide] = useState<GuideRow | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -171,8 +172,12 @@ export function GuidePanel({ taskId, hasSession, initialDepth = 'completa', onGo
   useEffect(() => {
     if (voice.activeKey) article.current?.querySelector(`[data-voice="${voice.activeKey}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   }, [voice.activeKey]);
-  // Revisão curta pronta abre em cartões; a folha completa fica a um clique.
-  const cardsMode = depth === 'revisao' && guide?.depth === 'revisao' && !!g && !g.parcial && !loading && !sheetView && allReviewCards(g).length > 0;
+  // Revisão curta pronta abre em cartões; a folha completa fica a um clique. Com ficha (review-v4), abre só na ficha, em
+  // tamanho grande; cartões e folha completa ficam nos botões.
+  const readyReview = depth === 'revisao' && guide?.depth === 'revisao' && !!g && !g.parcial && !loading;
+  const fichaView = readyReview && !!g?.ficha && !sheetView && !cardsOn;
+  const cardsMode = readyReview && (g?.ficha ? cardsOn : !sheetView) && allReviewCards(g!).length > 0;
+  const showCards = () => { setSheetView(false); setCardsOn(true); };
   const reading = (key: string) => ({ 'data-voice': key, className: voice.activeKey === key ? 'speaking' : undefined });
   // Resumo dos artigos citados fora da sessão, entre parênteses no próprio texto, em cada parágrafo que os cita. Os textos
   // vão na ordem da tela (a mesma do JSX abaixo); cada texto com resumo é consumido na primeira vez que aparece.
@@ -206,7 +211,9 @@ export function GuidePanel({ taskId, hasSession, initialDepth = 'completa', onGo
         </div>
         {g && !cardsMode && (
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            {depth === 'revisao' && sheetView && <button className="btn ghost sm" onClick={() => setSheetView(false)}><GalleryHorizontal size={15} /> Revisar em cartões</button>}
+            {depth === 'revisao' && (sheetView || fichaView) && allReviewCards(g).length > 0 && <button className="btn ghost sm" onClick={showCards}><GalleryHorizontal size={15} /> Revisar em cartões</button>}
+            {fichaView && <button className="btn ghost sm" onClick={() => setSheetView(true)}><ScrollText size={15} /> Folha completa</button>}
+            {depth === 'revisao' && sheetView && !!g.ficha && <button className="btn ghost sm" onClick={() => setSheetView(false)}><ScrollText size={15} /> Só a ficha</button>}
             {/* Seções ainda em escrita: o áudio sairia só com os títulos. */}
             {voice.status === 'idle' && !g.pendentes?.length && <button className="btn ghost sm" onClick={voice.play}><Headphones size={15} /> Ouvir</button>}
             <button className="btn ghost sm" onClick={() => window.print()}><Printer size={15} /> Imprimir / PDF</button>
@@ -215,8 +222,14 @@ export function GuidePanel({ taskId, hasSession, initialDepth = 'completa', onGo
       </div>
       {loading && <div className="glass card" style={{ display: 'flex', gap: 10, alignItems: 'center' }}><span className="spinner" /> Montando a apostila com base no edital e na lei seca… (o começo aparece em alguns segundos; pode sair desta tela, ela continua sendo feita)</div>}
       {error && <div className="glass card"><p className="error" style={{ margin: 0 }}>{error}</p><button className="btn sm" style={{ marginTop: 10 }} onClick={() => load()}>Tentar de novo</button></div>}
-      {cardsMode && <ReviewCards taskId={taskId} title={g!.titulo} sheet={g!} onShowSheet={() => setSheetView(true)} onGoQuestions={onGoQuestions} />}
-      {g && !loading && !cardsMode && (
+      {cardsMode && <ReviewCards taskId={taskId} title={g!.titulo} sheet={g!} onShowSheet={() => { setCardsOn(false); setSheetView(!g!.ficha); }} onGoQuestions={onGoQuestions} />}
+      {fichaView && (
+        <article className="glass guide printable fc-only">
+          <Ficha title={g!.titulo} f={g!.ficha!} banca={g!.perfil_banca?.banca} big />
+          {!!g!.mnemonicos?.length && <div className="guide-mnemo fc-mnemo">{g!.mnemonicos.map((m, i) => <MnemonicCard key={i} m={m} />)}</div>}
+        </article>
+      )}
+      {g && !loading && !cardsMode && !fichaView && (
         <article ref={article} className="glass guide printable">
           <header {...reading('intro')}>
             <span className="badge violet"><BookOpen size={12} /> Apostila · {guide!.depth === 'completa' ? 'completa' : guide!.depth === 'aprofundamento' ? 'aprofundamento' : 'revisão curta'}</span>

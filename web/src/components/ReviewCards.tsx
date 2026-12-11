@@ -137,7 +137,7 @@ export function ReviewCards({ taskId, title, sheet, onShowSheet, onGoQuestions, 
       {!done && c && (
         <div className="rc-stage" {...swipe}>
           <div key={c.id} className="rc-card" aria-live="polite">
-            <span className={'rc-tag ' + TAGS[c.type][0]}>{TAGS[c.type][1]}</span>
+            {c.label ? <span className={`fc-chip ${c.tone ?? 'dark'} rc-chip`}>{c.label}</span> : <span className={'rc-tag ' + TAGS[c.type][0]}>{TAGS[c.type][1]}</span>}
             {c.type === 'mnemo' ? <>
               <p className="rc-big"><Marked text={c.front || 'O que esta sigla resume?'} /></p>
               <div className="rc-mn">{c.mnemonic}</div>

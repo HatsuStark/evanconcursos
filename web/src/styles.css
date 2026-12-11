@@ -582,6 +582,28 @@ a.task-title:hover { color: var(--cyan); }
   .fc-center { width: 64px; height: 64px; }
   .fc-tiles { grid-template-columns: 1fr; }
 }
+/* Revisão curta só com a ficha: letra maior, para estudar pela folha. */
+.ficha .fc-head p { margin: 6px auto 0; }
+.ficha.big { gap: 18px; }
+.ficha.big .fc-head h3 { font-size: clamp(26px, 3.4vw, 42px); }
+.ficha.big .fc-head p { font-size: 20px; }
+.ficha.big .fc-key p, .ficha.big .fc-block ul { font-size: 17.5px; line-height: 1.55; }
+.ficha.big .fc-block ul { gap: 7px; }
+.ficha.big .fc-block { padding: 0 16px 16px; }
+.ficha.big .fc-block-ico { width: 48px; height: 48px; }
+.ficha.big .fc-blocks { grid-template-columns: 1fr 120px 1fr; }
+.ficha.big .fc-center { width: 112px; height: 112px; }
+.ficha.big .fc-tile { padding: 16px; }
+.ficha.big .fc-tile-body { font-size: 16.5px; line-height: 1.55; }
+.ficha.big .fc-sum strong { font-size: clamp(17px, 2vw, 23px); }
+.ficha.big .fc-fix li { font-size: 16px; }
+.ficha.big .fc-chip.big { font-size: 16px; }
+.fc-only { display: grid; gap: 18px; }
+.fc-mnemo { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
+.fc-mnemo .mn-exp { font-size: 15.5px; }
+@media (max-width: 720px) { .ficha.big .fc-blocks { grid-template-columns: 1fr; } .ficha.big .fc-center { width: 72px; height: 72px; } }
+/* Cartão que vem da ficha: rótulo em chip sólido, como na folha. */
+.rc-chip { align-self: flex-start; }
 /* Mnemônico no visual da ficha (apostila e Acervo). */
 .mn-card { display: grid; gap: 6px; justify-items: start; padding: 12px 14px; border: 1.5px solid var(--line-2); border-radius: 12px; text-align: left; color: var(--text); }
 .mn-alvo { font-size: 13.5px; color: var(--muted); font-weight: 600; }
