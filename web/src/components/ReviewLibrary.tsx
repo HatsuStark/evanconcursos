@@ -5,6 +5,7 @@ import { wholeThemeTitle } from '../../../shared/domain/parts.ts';
 import type { SubjectRow } from '../lib/plans.ts';
 import { createMnemonics, prepareLibrary, useLibrary, type LibMnemonic, type LibTheme } from '../lib/library.ts';
 import { MindMap } from './MindMap.tsx';
+import { Ficha, MnemonicCard } from './Ficha.tsx';
 
 const PREPARE_POLL_MS = 3 * 60_000, DECK_MAX = 20;
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
@@ -83,9 +84,7 @@ function Mnemonic({ m, fresh }: { m: LibMnemonic; fresh?: boolean }) {
   const [open, setOpen] = useState(false);
   return (
     <button className="lib-mn" onClick={() => setOpen(!open)} aria-expanded={open}>
-      <span className="lib-mn-word">{m.mnemonico}{fresh && <Sparkles size={13} style={{ color: 'var(--violet)', marginLeft: 6 }} aria-label="criado a mais" />}</span>
-      <span className="muted small">{m.alvo}</span>
-      {open ? <span className="lib-mn-exp">{m.explicacao}</span> : <span className="faint small">Toque para ver o significado</span>}
+      <MnemonicCard m={m} collapsed={!open} extra={fresh && <Sparkles size={13} style={{ color: 'var(--violet)', marginLeft: 6 }} aria-label="criado a mais" />} />
     </button>
   );
 }
@@ -124,8 +123,8 @@ function LibThemeCard({ theme: t, planId }: { theme: LibTheme; planId: string })
       </div>
       {!!t.esquema.length && (
         <details className="lib-more">
-          <summary><Network size={15} /> Mapa mental <ChevronDown size={15} className="lesson-chevron" /></summary>
-          <MindMap title={title} branches={t.esquema} />
+          <summary><Network size={15} /> {t.ficha ? 'Ficha do tema' : 'Mapa mental'} <ChevronDown size={15} className="lesson-chevron" /></summary>
+          {t.ficha ? <Ficha title={title} f={t.ficha} /> : <MindMap title={title} branches={t.esquema} />}
         </details>
       )}
       {!!t.gatilhos.length && (

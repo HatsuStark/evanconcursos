@@ -154,7 +154,8 @@ describe('revisão curta', () => {
     expect(p).toMatch(/folha de memorização/);
     expect(p).toMatch(/mnemonicos: 1 a 3/);
     expect(p).toMatch(/gatilhos: 4 a 6/);
-    expect(p).toMatch(/mapa mental/);
+    expect(p).toMatch(/ficha: a folha de uma página/);
+    expect(p).toMatch(/exatamente 4/);
     expect(p).not.toMatch(/questoes: inéditas/);
     const full = guidePrompt({ ...promptBase, part: 'pratica' });
     expect(full).toMatch(/questoes: inéditas/);
@@ -216,8 +217,26 @@ describe('apostila em partes', () => {
   });
   it('revisão: cada campo vem da metade responsável', async () => {
     const { mergeReviewHalves } = await import('./guide.ts');
-    const g = mergeReviewHalves({ titulo: 'A', memorizar: ['m'], resumo: ['não é desta metade'] }, { titulo: 'B', resumo: ['r'], perguntas: [{ pergunta: 'p', resposta: 'r' }] });
+    const g = mergeReviewHalves({ titulo: 'A', memorizar: ['não é desta metade'], resumo: ['não é desta metade'] }, { titulo: 'B', memorizar: ['m'], resumo: ['r'], perguntas: [{ pergunta: 'p', resposta: 'r' }] });
     expect(g).toMatchObject({ titulo: 'A', memorizar: ['m'], resumo: ['r'], secoes: [], questoes: [] });
     expect(g.perguntas).toHaveLength(1);
   });
+  it('revisão v4: o esquema sai dos blocos da ficha, sem o destaque; a ficha entra na conferência das citações', async () => {
+    const { mergeReviewHalves, guideCitationText } = await import('./guide.ts');
+    const g = mergeReviewHalves({ titulo: 'A', ficha: FICHA }, { memorizar: ['m'] });
+    expect(g.esquema).toEqual([{ topico: 'Fundamento', itens: ['Ordem escrita do juiz (CPP, art. 283)', 'Qualquer dia e hora'] }, { topico: 'Mandado', itens: ['Lavrado pelo escrivão'] }]);
+    expect(g.memorizar).toEqual(['m']);
+    expect(guideCitationText(g)).toMatch(/CPP, art\. 283/);
+    expect(mergeReviewHalves({ titulo: 'A' }, {})).not.toHaveProperty('ficha');
+    const t = trimReview({ ficha: { ...FICHA, para_fixar: ['1', '2', '3', '4', '5'] } });
+    expect(t.ficha!.para_fixar).toHaveLength(3);
+  });
 });
+
+const FICHA = {
+  subtitulo: 'Ordem e cumprimento', conceito_chave: 'Prisão exige ordem fundamentada.', icone: 'martelo' as const,
+  blocos: [{ titulo: 'Fundamento', icone: 'lei' as const, itens: ['Ordem **escrita** do juiz (CPP, art. 283)', 'Qualquer **dia e hora**'] }, { titulo: 'Mandado', icone: 'documento' as const, itens: ['Lavrado pelo **escrivão**'] }],
+  sintese: 'FUNDAMENTO + MANDADO → CAPTURA', como_cai: { afirmacao: 'x', explicacao: 'y', gabarito: 'Errado' as const },
+  distincao: { termos: 'A × B', explicacao: 'd' }, exemplo: { situacao: 's', solucao: 'r' }, pegadinha: { frase: '"p"', explicacao: 'e' },
+  passo_mental: ['Ache', 'Confira'], para_fixar: ['Q1?'],
+};

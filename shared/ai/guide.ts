@@ -17,7 +17,10 @@ export const CASES_TAG = '+casos';
 // questões. Mudar só a revisão não refaz as apostilas completas.
 // review-v3: a revisão é feita em cartões, um por vez. Gatilhos e perguntas viram perguntas diretas, com resposta que
 // começa pela conclusão; a pista solta ("vítima quer desistir da representação") era vaga sem o resto da folha.
-export const REVIEW_PROMPT_VERSION = 'review-v3';
+// review-v4 (2026-12-11): o mapa mental vira a ficha de uma página (conceito-chave, 4 blocos com ícone, síntese em
+// fórmula, como cai, distinção, exemplo, pegadinha, passo mental e para fixar). O `esquema` sai dos 4 blocos, para os
+// cartões, o "monte o esquema", o Acervo e o áudio continuarem iguais.
+export const REVIEW_PROMPT_VERSION = 'review-v4';
 // Aprofundamento: para quem já estudou o tema; mesmo formato da completa, sem repetir o básico.
 export const DEEP_PROMPT_VERSION = 'deep-v2';
 export const guideVersion = (depth: GuideDepth) => (depth === 'revisao' ? REVIEW_PROMPT_VERSION : depth === 'aprofundamento' ? DEEP_PROMPT_VERSION : GUIDE_PROMPT_VERSION);
@@ -76,6 +79,42 @@ export const Guide = z.object({
   depende_legislacao: z.boolean().describe('true se o conteúdo depende de lei que pode ser alterada.'),
 });
 export type Guide = z.infer<typeof Guide>;
+
+// ---------- ficha da revisão curta (review-v4) ----------
+// Ícones que a IA pode escolher; a tela troca cada nome por um desenho (sem imagem gerada).
+export const FICHA_ICONS = ['lei', 'martelo', 'balanca', 'escudo', 'documento', 'carimbo', 'prazo', 'dinheiro', 'pessoa', 'pessoas', 'acordo', 'crianca',
+  'predio', 'casa', 'mapa', 'alerta', 'proibido', 'certo', 'lupa', 'chave', 'cadeado', 'livro', 'lampada', 'alvo', 'engrenagem', 'fluxo', 'troca',
+  'grafico', 'calculadora', 'computador', 'mensagem', 'carta', 'mundo', 'acessibilidade', 'sirene', 'corrente', 'cerebro', 'quebra_cabeca', 'carro'] as const;
+const Icone = z.enum(FICHA_ICONS);
+export const Ficha = z.object({
+  subtitulo: z.string().describe('Complemento do título em até 7 palavras (ex.: "Ordem, identificação e comunicação").'),
+  conceito_chave: z.string().describe('A ideia central do tema em 1 ou 2 frases, com os artigos.'),
+  icone: Icone.describe('Ícone do centro da ficha: o que melhor representa o tema.'),
+  blocos: z.array(z.object({
+    titulo: z.string().describe('Nome curto do bloco, até 3 palavras (ex.: "Fundamento e limites").'),
+    icone: Icone,
+    itens: z.array(z.string()).describe('2 a 4 frases curtas (até 18 palavras cada), com a regra e o artigo; 1 ou 2 termos-chave por frase entre **duplo asterisco**.'),
+  })).describe('Exatamente 4 blocos, na lógica do tema.'),
+  sintese: z.string().describe('Fórmula de uma linha com + e →, em maiúsculas (ex.: "FUNDAMENTO + MANDADO + CAUTELAS → CAPTURA").'),
+  como_cai: z.object({
+    afirmacao: z.string().describe('Afirmação no estilo da banca, para julgar.'),
+    explicacao: z.string().describe('Por que, em 1 frase, com o artigo. Escrita antes do gabarito.'),
+    gabarito: z.enum(['Certo', 'Errado']),
+  }),
+  distincao: z.object({ termos: z.string().describe('O que a banca confunde, no formato "A × B".'), explicacao: z.string().describe('A diferença em até 2 frases.') }),
+  exemplo: z.object({ situacao: z.string().describe('Situação concreta em 1 frase.'), solucao: z.string().describe('A solução em 1 frase, com a regra.') }),
+  pegadinha: z.object({ frase: z.string().describe('Afirmação ERRADA típica da banca, entre aspas.'), explicacao: z.string().describe('Por que está errada, em 1 frase, com o artigo.') }),
+  passo_mental: z.array(z.string()).describe('3 a 5 passos curtos para resolver a questão (ex.: ["Localize a pista", "Confira o alcance", "Elimine acréscimos"]).'),
+  para_fixar: z.array(z.string()).describe('3 perguntas curtas de autoteste (ex.: "Qual lei cria Município?").'),
+});
+export type Ficha = z.infer<typeof Ficha>;
+export type ReviewGuide = Guide & { ficha?: Ficha };
+// O mapa mental (esquema) da revisão sai dos 4 blocos da ficha, sem o destaque.
+const unmark = (t: string) => t.replace(/\*\*/g, '');
+export const fichaEsquema = (f: Ficha) => f.blocos.map((b) => ({ topico: unmark(b.titulo), itens: b.itens.map(unmark) }));
+export const fichaText = (f: Ficha | undefined) => (f ? [f.subtitulo, f.conceito_chave, ...f.blocos.flatMap((b) => [b.titulo, ...b.itens]), f.sintese, f.como_cai.afirmacao, f.como_cai.explicacao,
+  f.distincao.termos, f.distincao.explicacao, f.exemplo.situacao, f.exemplo.solucao, f.pegadinha.frase, f.pegadinha.explicacao, ...f.passo_mental, ...f.para_fixar].map(unmark) : []);
+
 export const guideJsonSchema = () => z.toJSONSchema(Guide, { target: 'draft-7' });
 
 // Completa e aprofundamento saem em duas chamadas em paralelo, cada uma com metade da escrita: o texto (começa na hora e
@@ -136,23 +175,26 @@ export function textFromOutline(o: GuideOutline): GuideText {
 }
 
 // Revisão curta em duas metades paralelas, cada uma com a metade dos campos.
+// A ficha é a parte mais longa: o "o que memorizar" foi para a 2ª metade, para as duas terminarem perto.
 export const REVIEW_HALVES = [
-  { fields: ['titulo', 'introducao', 'esquema', 'memorizar', 'mnemonicos', 'gatilhos'], label: 'título, introdução, mapa mental, o que memorizar, mnemônicos e gatilhos de prova' },
-  { fields: ['quadros', 'legislacao', 'pontos_banca', 'pegadinhas', 'resumo', 'perguntas'], label: 'quadro, lei seca comentada, o que mais cai, pegadinhas, resumo e perguntas de recordação' },
+  { fields: ['titulo', 'introducao', 'ficha', 'mnemonicos', 'gatilhos'], label: 'título, introdução, ficha do tema, mnemônicos e gatilhos de prova' },
+  { fields: ['memorizar', 'quadros', 'legislacao', 'pontos_banca', 'pegadinhas', 'resumo', 'perguntas'], label: 'o que memorizar, quadro, lei seca comentada, o que mais cai, pegadinhas, resumo e perguntas de recordação' },
 ] as const;
 // Cada metade tem o próprio schema, só com os seus campos: pedir "deixe vazios os outros" não bastava (a IA escrevia a
 // revisão inteira nas duas e não ganhava tempo).
 export const ReviewHalves = [
-  Guide.pick({ titulo: true, introducao: true, esquema: true, memorizar: true, mnemonicos: true, gatilhos: true }),
-  Guide.pick({ quadros: true, legislacao: true, pontos_banca: true, pegadinhas: true, resumo: true, perguntas: true, depende_legislacao: true }),
+  Guide.pick({ titulo: true, introducao: true, mnemonicos: true, gatilhos: true }).extend({ ficha: Ficha }),
+  Guide.pick({ memorizar: true, quadros: true, legislacao: true, pontos_banca: true, pegadinhas: true, resumo: true, perguntas: true, depende_legislacao: true }),
 ] as const;
 export const reviewHalfJsonSchema = (half: 0 | 1) => z.toJSONSchema(ReviewHalves[half], { target: 'draft-7' });
 export const reviewStage = (half: 0 | 1) => `Nesta etapa, preencha só: ${REVIEW_HALVES[half].label}. O resto da revisão é feito em separado.`;
-// Junta as duas metades: cada campo vem da metade responsável por ele.
-export function mergeReviewHalves(a: Partial<Guide>, b: Partial<Guide>): Guide {
-  const pick = (g: Partial<Guide>, half: 0 | 1) => Object.fromEntries(REVIEW_HALVES[half].fields.map((f) => [f, g[f as keyof Guide]]));
-  return { titulo: '', introducao: '', objetivos: [], esquema: [], secoes: [], quadros: [], legislacao: [], memorizar: [], mnemonicos: [], gatilhos: [], pontos_banca: [], pegadinhas: [],
-    resumo: [], questoes: [], perguntas: [], depende_legislacao: !!(a.depende_legislacao || b.depende_legislacao), ...pick(a, 0), ...pick(b, 1) } as Guide;
+// Junta as duas metades: cada campo vem da metade responsável por ele. O esquema sai da ficha.
+export function mergeReviewHalves(a: Partial<ReviewGuide>, b: Partial<ReviewGuide>): ReviewGuide {
+  const pick = (g: Partial<ReviewGuide>, half: 0 | 1) => Object.fromEntries(REVIEW_HALVES[half].fields.map((f) => [f, g[f as keyof ReviewGuide]]));
+  const g = { titulo: '', introducao: '', objetivos: [], esquema: [], secoes: [], quadros: [], legislacao: [], memorizar: [], mnemonicos: [], gatilhos: [], pontos_banca: [], pegadinhas: [],
+    resumo: [], questoes: [], perguntas: [], depende_legislacao: !!(a.depende_legislacao || b.depende_legislacao), ...pick(a, 0), ...pick(b, 1) } as ReviewGuide;
+  if (!g.ficha) delete g.ficha;
+  return g.ficha ? { ...g, esquema: fichaEsquema(g.ficha) } : g;
 }
 export const guidePracticeJsonSchema = () => z.toJSONSchema(GuidePractice, { target: 'draft-7' });
 
@@ -226,10 +268,13 @@ export const cuePista = (t: string) => {
   const s = t.replace(/^\s*se\s+(a\s+questão|o\s+enunciado|a\s+assertiva)\s+(falar|mencionar|disser|trouxer|citar)\s+(em\s+|que\s+)?/i, '').trim();
   return s ? s[0]!.toUpperCase() + s.slice(1) : t;
 };
-export function trimReview<G extends Partial<Guide>>(g: G): G {
-  const L = REVIEW_LIMITS, cut = <T,>(list: T[] | undefined, n: number) => list?.slice(0, n);
+export const FICHA_LIMITS = { blocos: 4, itens: 4, passos: 5, perguntas: 3 } as const;
+export function trimReview<G extends Partial<ReviewGuide>>(g: G): G {
+  const L = REVIEW_LIMITS, cut = <T,>(list: T[] | undefined, n: number) => list?.slice(0, n), F = FICHA_LIMITS;
   return {
     ...g,
+    ...(g.ficha ? { ficha: { ...g.ficha, blocos: g.ficha.blocos.slice(0, F.blocos).map((b) => ({ ...b, itens: b.itens.slice(0, F.itens) })),
+      passo_mental: g.ficha.passo_mental.slice(0, F.passos), para_fixar: g.ficha.para_fixar.slice(0, F.perguntas) } } : {}),
     objetivos: cut(g.objetivos, L.objetivos), esquema: cut(g.esquema, L.esquema)?.map((e) => ({ ...e, itens: e.itens.slice(0, L.ramoItens) })),
     secoes: cut(g.secoes, L.secoes)?.map((s) => ({
       ...s, texto: clipText(s.texto.split(/\n\s*\n/).slice(0, L.paragrafos).join('\n\n'), L.textoChars), exemplos: cut(s.exemplos, L.exemplos) ?? [],
@@ -280,7 +325,18 @@ const REVIEW_VOICE = `Linguagem (obrigatório): cada item continua curto, de uma
 const L = REVIEW_LIMITS;
 const REVIEW_RULES = `- Revisão curta: nada de texto corrido nem questões de fixação. Cada item cabe numa linha. Não repita a mesma informação em campos diferentes.
 - introducao: 1 frase. objetivos, secoes e questoes: vazios.
-- esquema: o mapa mental do tema, com 4 a ${L.esquema} ramos (topico = nome curto do ramo) e 2 a ${L.ramoItens} palavras-chave por ramo, de até 5 palavras cada. Os ramos seguem a lógica do tema (conceito, espécies, requisitos, exceções, prazos, consequências).
+- esquema: vazio (o mapa do tema é a ficha).
+- ficha: a folha de uma página do tema, que o aluno estuda sozinha antes da prova. Tudo curto, concreto e exato como na lei:
+  - conceito_chave: a ideia central em 1 ou 2 frases, com os artigos. subtitulo: o que o tema trata, em até 7 palavras.
+  - blocos: exatamente 4, na lógica do tema (ex.: conceito, espécies, requisitos, exceções, prazos, consequências, procedimento), cada um com nome de até 3 palavras e 2 a 4 frases curtas com a regra e o artigo. Frases, não palavras soltas: "Prisão em qualquer dia e hora, respeitado o domicílio" e não "dia e hora". Em cada frase, 1 ou 2 termos-chave (o que a banca troca: prazo, sujeito, condição, exceção) entre **duplo asterisco**.
+  - icone (do centro e de cada bloco): o da lista que melhor representa a ideia; blocos com ícones diferentes entre si.
+  - sintese: a lógica do tema numa fórmula de uma linha com + e →, em maiúsculas, de 2 a 5 termos ("ENTES AUTÔNOMOS + REGRAS DE ALTERAÇÃO = CF, ART. 18").
+  - como_cai: uma afirmação no estilo da banca para julgar, com a explicação (1 frase, com o artigo) e só então o gabarito, Certo ou Errado, coerente com a explicação.
+  - distincao: os dois institutos, termos ou situações que a banca mais confunde no tema ("Literal × Inferência"), e a diferença em até 2 frases.
+  - exemplo: uma situação concreta do dia a dia ou da rotina do cargo e a solução, 1 frase cada.
+  - pegadinha: a afirmação errada mais típica da banca sobre o tema, entre aspas, e por que está errada (1 frase, com o artigo). Diferente de como_cai e dos gatilhos.
+  - passo_mental: 3 a 5 passos curtos, com verbo no imperativo, para resolver uma questão do tema ("Identifique o ente", "Confira a consulta popular", "Escolha a espécie de lei").
+  - para_fixar: 3 perguntas curtas de autoteste, cada uma com resposta única que está na ficha.
 - mnemonicos: 1 a ${L.mnemonicos}, só para listas, requisitos, ordens ou prazos que estejam nos trechos de lei ou no conteúdo do edital. Prefira siglas ou frases já usadas por concurseiros quando existirem; senão, crie uma curta e fácil de lembrar. A explicacao decifra cada letra ou palavra. Nunca force: sem lista ou sequência que peça mnemônico, deixe vazio.
 - gatilhos: 4 a ${L.gatilhos} situações típicas de enunciado, cada uma escrita como pergunta direta e completa, que o aluno entende sem ler o resto da revisão (cada gatilho aparece sozinho num cartão). A resposta começa pela conclusão e depois dá a regra em poucas palavras, com o artigo. Ex.: pista "A vítima pode desistir da representação depois de oferecida a denúncia?", resposta "Não. A representação é irretratável depois de oferecida a denúncia (CPP, art. 25)."; pista "Funcionário que se apropria de bem que tem a posse em razão do cargo comete qual crime?", resposta "Peculato-apropriação (CP, art. 312, caput)." Nunca uma pista solta, sem verbo ou sem pergunta.
 - memorizar: até ${L.memorizar} itens. quadros: 0 ou 1, enxuto. legislacao: até ${L.legislacao} artigos-chave, com comentário de 1 frase.
@@ -328,7 +384,7 @@ ${full && pratica ? `- questoes: inéditas, ${ce ? 'no formato certo ou errado (
 ${texto ? '- legislacao: comente os artigos fornecidos mais importantes para a prova (ref exatamente como no colchete).' : ''}
 ${pratica ? `- pontos_banca e pegadinhas: o que costuma cair e as confusões comuns${p.banca ? ` da ${p.banca}` : ''}.` : ''}
 - ${!full ? 'secoes: vazio.' : p.part === 'texto' ? 'secoes: só título, prioridade, texto e casos, com exemplos vazio (o "como a banca cobra" vem na etapa seguinte).' : board.length ? `${p.part === 'pratica' ? 'cobranca' : 'secoes[].como_banca_cobra'}: diga como as questões fornecidas abordam ${p.part === 'pratica' ? 'cada assunto' : 'o assunto da seção'} (letra da lei, caso prático, conceito, exceção, tipo de distrator). Só o que se observa nelas: sem percentuais, sem "sempre" ou "nunca", sem copiar enunciados. Deixe de fora o que nenhuma questão trata. As questões são só amostra de estilo, nunca fonte do conteúdo.` : `${p.part === 'pratica' ? 'cobranca' : 'secoes[].como_banca_cobra'}: deixe vazio.`}
-- Sem markdown.`.replace(/\n{2,}/g, '\n');
+- Sem markdown${full ? '' : ', exceto o **destaque** pedido nos blocos da ficha'}.`.replace(/\n{2,}/g, '\n');
 }
 
 // Fontes legais da sessão: as leis citadas (com artigos) e os trechos carregados do banco.
@@ -365,8 +421,8 @@ export function verifyGuide(g: Guide, provided: ProvidedArticle[], subject = '',
 
 // Todo o texto da apostila em que pode haver citação de artigo (a conferência e os artigos relacionados leem o mesmo).
 // Campos ausentes (apostilas antigas, revisão curta) contam como vazios.
-export function guideCitationText(g: Partial<Guide>) {
-  return [
+export function guideCitationText(g: Partial<ReviewGuide>) {
+  return [...fichaText(g.ficha),
     g.introducao ?? '', ...(g.objetivos ?? []), ...(g.esquema ?? []).flatMap((e) => [e.topico, ...e.itens]), ...(g.secoes ?? []).flatMap((s) => [s.texto, ...(s.exemplos ?? []), ...casesText(s.casos), s.como_banca_cobra ?? '']),
     ...(g.quadros ?? []).flatMap((q) => q.linhas.flat()), ...(g.legislacao ?? []).map((l) => l.comentario), ...(g.memorizar ?? []), ...(g.mnemonicos ?? []).flatMap((m) => [m.alvo, m.mnemonico, m.explicacao]),
     ...(g.gatilhos ?? []).flatMap((x) => [x.pista, x.resposta]), ...(g.pontos_banca ?? []), ...(g.pegadinhas ?? []), ...(g.resumo ?? []),

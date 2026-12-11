@@ -8,7 +8,7 @@
 // omitida chegaram ao aluno; a auditoria das apostilas gravadas reprovou 9 de 328 casos.
 import { z } from 'zod';
 import { CASE_LABEL, type GuideCase } from './guide-cases.ts';
-import type { Guide, GuideSource } from './guide.ts';
+import { fichaEsquema, type Ficha, type Guide, type GuideSource } from './guide.ts';
 
 export const CHECK_PROMPT_VERSION = 'guide-check-v1';
 
@@ -24,17 +24,41 @@ export const GuideCheck = z.object({
 export type GuideCheck = z.infer<typeof GuideCheck>;
 export const guideCheckJsonSchema = () => z.toJSONSchema(GuideCheck, { target: 'draft-7' });
 
-type Content = Partial<Guide> & { secoes?: (Guide['secoes'][number] & { casos?: GuideCase[] })[] };
+type Content = Partial<Guide> & { secoes?: (Guide['secoes'][number] & { casos?: GuideCase[] })[]; ficha?: Ficha };
+// Ficha da revisão (review-v4): cada pedaço com id próprio. Itens de bloco saem quando não dá para corrigir; os outros
+// campos ficam vazios (a tela esconde o que está vazio).
+type FichaSlot = { id: string; get: (f: Ficha) => string; set: (f: Ficha, v: string) => void };
+function fichaSlots(f: Ficha): FichaSlot[] {
+  const slot = (id: string, get: FichaSlot['get'], set: FichaSlot['set']) => ({ id, get, set });
+  return [
+    slot('fc.conceito', (x) => x.conceito_chave, (x, v) => { x.conceito_chave = v; }),
+    ...f.blocos.flatMap((b, i) => b.itens.map((_, j) => slot(`fc.b${i + 1}.i${j + 1}`, (x) => x.blocos[i]!.itens[j]!, (x, v) => { x.blocos[i]!.itens[j] = v; }))),
+    slot('fc.sintese', (x) => x.sintese, (x, v) => { x.sintese = v; }),
+    slot('fc.dist', (x) => x.distincao.explicacao, (x, v) => { x.distincao.explicacao = v; }),
+    slot('fc.ex', (x) => x.exemplo.solucao, (x, v) => { x.exemplo.solucao = v; }),
+    slot('fc.peg', (x) => x.pegadinha.explicacao, (x, v) => { x.pegadinha.explicacao = v; }),
+    ...f.passo_mental.map((_, i) => slot(`fc.passo${i + 1}`, (x) => x.passo_mental[i]!, (x, v) => { x.passo_mental[i] = v; })),
+    ...f.para_fixar.map((_, i) => slot(`fc.fix${i + 1}`, (x) => x.para_fixar[i]!, (x, v) => { x.para_fixar[i] = v; })),
+  ];
+}
+// Texto mostrado ao revisor: no exemplo, na distinção e na pegadinha vai o par inteiro (a correção mira a 2ª parte).
+const fichaLine = (f: Ficha, id: string, own: string) => (id === 'fc.dist' ? `${f.distincao.termos}: ${own}` : id === 'fc.ex' ? `${f.exemplo.situacao} → ${own}`
+  : id === 'fc.peg' ? `Afirmação errada: ${f.pegadinha.frase} Por quê: ${own}` : own);
 const paragraphs = (t: string) => t.split(/\n\s*\n|\n/).filter((x) => x.trim());
 const caseLine = (c: GuideCase) => `${CASE_LABEL[c.tipo]}: ${c.enunciado} Opções: ${c.opcoes.map((o, i) => `${i + 1}) ${o}`).join(' | ')}. Marcada como correta: ${c.opcoes[c.correta]}. Explicação: ${c.explicacao}`;
 
 // Itens numerados, na ordem da apostila. Ids: s<seção>.p<parágrafo>, s<seção>.c<caso>, s<seção>.e<exemplo>,
-// s<seção>.b (como a banca cobra), intro, obj<n>, quadro<n>.l<linha>, lei<n>, mem<n>, mne<n>, gat<n>, pb<n>, peg<n>,
+// s<seção>.b (como a banca cobra), intro, fc.* (ficha da revisão), obj<n>, quadro<n>.l<linha>, lei<n>, mem<n>, mne<n>, gat<n>, pb<n>, peg<n>,
 // res<n>, q<n>, perg<n>. Números a partir de 1.
 export function checkItems(g: Content): { id: string; text: string }[] {
   const out: { id: string; text: string }[] = [];
   const add = (id: string, text: string | undefined) => { if (text?.trim()) out.push({ id, text: text.trim() }); };
   add('intro', g.introducao);
+  if (g.ficha) {
+    const f = g.ficha;
+    for (const s of fichaSlots(f)) add(s.id, fichaLine(f, s.id, s.get(f)));
+    add('fc.como', `${f.como_cai.afirmacao} Gabarito marcado: ${f.como_cai.gabarito}. Explicação: ${f.como_cai.explicacao}`);
+  }
   (g.objetivos ?? []).forEach((x, i) => add(`obj${i + 1}`, x));
   (g.secoes ?? []).forEach((s, i) => {
     paragraphs(s.texto ?? '').forEach((p, j) => add(`s${i + 1}.p${j + 1}`, p));
@@ -141,10 +165,25 @@ export function applyCheck<T extends Content>(g: T, problems: GuideCheck['proble
       if (!list?.[k]) continue;
       if (!fixIn(list[k], fields as unknown as string[], p)) dropAt(field, k);
     } else if ((m = id.match(/^q(\d+)$/))) dropAt('questoes', Number(m[1]) - 1);
+    else if (id === 'fc.como' && c.ficha) { c.ficha.como_cai = { afirmacao: '', explicacao: '', gabarito: 'Certo' }; removed++; }
+    else if (id.startsWith('fc.') && c.ficha) {
+      const s = fichaSlots(c.ficha).find((x) => x.id === id);
+      if (!s) continue;
+      const r = swap(s.get(c.ficha), p.trecho, p.correcao);
+      if (r !== null) { s.set(c.ficha, r); fixed++; }
+      else if ((m = id.match(/^fc\.b(\d+)\.i(\d+)$/))) dropAt(`ficha${Number(m[1]) - 1}`, Number(m[2]) - 1);
+      else { s.set(c.ficha, ''); removed++; }
+    }
   }
   const keep = <X,>(list: X[] | undefined, key: string) => (list && drop.has(key) ? list.filter((_, i) => !drop.get(key)!.has(i)) : list);
   c.secoes = c.secoes?.map((s, i) => ({ ...s, casos: keep(s.casos, `casos${i}`), exemplos: keep(s.exemplos, `exemplos${i}`) ?? s.exemplos })) as T['secoes'];
   c.quadros = c.quadros?.map((q, i) => ({ ...q, linhas: keep(q.linhas, `quadro${i}`)! }));
+  if (c.ficha) {
+    const f = c.ficha;
+    f.blocos = f.blocos.map((b, i) => ({ ...b, itens: keep(b.itens, `ficha${i}`)! }));
+    f.passo_mental = f.passo_mental.filter(Boolean); f.para_fixar = f.para_fixar.filter(Boolean);
+    c.esquema = fichaEsquema(f);
+  }
   for (const f of ['objetivos', 'memorizar', 'pontos_banca', 'pegadinhas', 'resumo', 'legislacao', 'mnemonicos', 'gatilhos', 'perguntas', 'questoes'] as const) {
     if (c[f]) (c as Record<string, unknown>)[f] = keep(c[f] as unknown[], f);
   }

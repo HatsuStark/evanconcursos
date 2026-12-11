@@ -379,7 +379,7 @@ async function library(auth: Auth, admin: Admin, planId: string) {
     const c = (guide?.content ?? {}) as MnemoSheet;
     return {
       taskId: r.task_id, title: r.task?.title ?? '', subjectId: r.task?.subject_id ?? null, guideId: guide?.id ?? null, hasReview,
-      esquema: c.esquema ?? [], mnemonicos: c.mnemonicos ?? [], gatilhos: c.gatilhos ?? [],
+      esquema: c.esquema ?? [], mnemonicos: c.mnemonicos ?? [], gatilhos: c.gatilhos ?? [], ficha: (guide?.content as { ficha?: unknown } | undefined)?.ficha ?? null,
     };
   };
   const list = (rows ?? []) as unknown as Row[], themes: NonNullable<Awaited<ReturnType<typeof one>>>[] = [];

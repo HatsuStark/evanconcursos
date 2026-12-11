@@ -1,11 +1,13 @@
 // Acervo da tela Revisões: mapas mentais, mnemônicos e gatilhos de prova dos temas já estudados (função study-guide).
 import { useQuery } from '@tanstack/react-query';
 import { supabase } from './supabase.ts';
+import type { Ficha } from '../../../shared/ai/guide.ts';
 
 export interface LibMnemonic { alvo: string; mnemonico: string; explicacao: string }
 export interface LibTheme {
   taskId: string; title: string; subjectId: string | null; guideId: string | null; hasReview: boolean;
   esquema: { topico: string; itens: string[] }[]; mnemonicos: LibMnemonic[]; gatilhos: { pista: string; resposta: string }[];
+  ficha?: Ficha | null; // revisão curta review-v4: ficha de uma página no lugar do mapa mental
   extra: LibMnemonic[] | null; // mnemônicos criados a mais; null = ainda não pedidos
 }
 

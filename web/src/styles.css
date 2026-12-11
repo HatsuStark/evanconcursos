@@ -541,6 +541,55 @@ a.task-title:hover { color: var(--cyan); }
 .guide-cues { display: grid; gap: 6px; }
 .guide-cues > div { display: grid; grid-template-columns: 1fr auto 1fr; gap: 10px; align-items: center; padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; }
 .guide-cues span:nth-child(2) { color: var(--cyan); }
+/* Ficha da revisão curta (review-v4): título forte, conceito-chave, 4 blocos em volta do ícone do tema, síntese e quadros
+   de prova. Cabeçalhos em chip sólido: escuro (cor do texto invertida) ou vermelho, como uma folha de cursinho. */
+.ficha { display: grid; gap: 14px; }
+.fc-chip { display: inline-block; padding: 3px 10px; border-radius: 6px; font-weight: 800; font-size: 12.5px; text-transform: uppercase; letter-spacing: .03em; line-height: 1.3; }
+.fc-chip.big { font-size: 15px; padding: 5px 14px; }
+.fc-chip.dark { background: var(--text); color: var(--bg); }
+.fc-chip.red { background: var(--danger); color: var(--on-accent); }
+.fc-chip.lime { background: var(--mark-y); color: var(--on-accent); }
+.fc-head { text-align: center; }
+.fc-head h3 { margin: 0; font-size: clamp(22px, 4vw, 32px); font-weight: 900; text-transform: uppercase; letter-spacing: .01em; line-height: 1.1; color: var(--danger); }
+.fc-head p { margin: 6px auto 0; font-weight: 700; font-size: 17px; padding-bottom: 8px; border-bottom: 3px solid var(--danger); width: fit-content; }
+.fc-key, .fc-sum, .fc-fix { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 12px 14px; border: 1.5px solid var(--line-2); border-radius: 12px; }
+.fc-key > svg, .fc-sum > svg, .fc-fix > svg { color: var(--mark-y); flex: none; }
+.fc-key p { margin: 0; flex: 1 1 260px; padding-left: 12px; border-left: 2px solid var(--line-2); }
+.fc-key b, .fc-block li b, .fc-tile-body b { color: var(--bold); }
+.fc-blocks { display: grid; grid-template-columns: 1fr 92px 1fr; grid-template-areas: "b0 c b1" "b2 c b3"; gap: 14px; }
+.fc-center { grid-area: c; align-self: center; justify-self: center; width: 88px; height: 88px; border-radius: 50%; display: grid; place-items: center;
+  color: var(--violet); border: 2px dashed color-mix(in srgb, var(--violet) 55%, transparent); background: color-mix(in srgb, var(--violet) 10%, transparent); }
+.fc-block { border: 1.5px solid var(--line-2); border-radius: 12px; padding: 0 12px 12px; }
+.fc-block > .fc-chip { transform: translateY(-50%); margin-bottom: -4px; }
+.fc-block-body { display: flex; gap: 10px; align-items: flex-start; }
+.fc-block-ico { flex: none; width: 40px; height: 40px; border-radius: 10px; display: grid; place-items: center; background: var(--surface-2); color: var(--cyan); }
+.fc-block ul { margin: 0; padding-left: 16px; display: grid; gap: 4px; font-size: 14.5px; line-height: 1.45; }
+.fc-sum strong { font-size: clamp(15px, 2.4vw, 19px); font-weight: 900; text-transform: uppercase; letter-spacing: .02em; padding-left: 12px; border-left: 2px solid var(--line-2); }
+.fc-tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.fc-tile { display: flex; gap: 10px; align-items: flex-start; padding: 12px; border: 1.5px solid var(--line-2); border-radius: 12px; }
+.fc-tile.wide { grid-column: 1 / -1; }
+.fc-tile-ico { flex: none; color: var(--danger); margin-top: 2px; }
+.fc-tile-body { margin-top: 6px; font-size: 14px; line-height: 1.45; }
+.fc-tile-body p { margin: 0 0 3px; }
+.fc-ok { color: var(--ok) !important; }
+.fc-bad { color: var(--danger) !important; }
+.fc-steps { font-weight: 700; }
+.fc-fix ul { margin: 0; padding: 0 0 0 12px; list-style: none; display: flex; flex-wrap: wrap; gap: 6px 0; flex: 1 1 260px; border-left: 2px solid var(--line-2); }
+.fc-fix li { font-size: 14px; padding: 0 12px; }
+.fc-fix li + li { border-left: 1px solid var(--line-2); }
+@media (max-width: 720px) {
+  .fc-blocks { grid-template-columns: 1fr; grid-template-areas: "c" "b0" "b1" "b2" "b3"; row-gap: 18px; }
+  .fc-center { width: 64px; height: 64px; }
+  .fc-tiles { grid-template-columns: 1fr; }
+}
+/* Mnemônico no visual da ficha (apostila e Acervo). */
+.mn-card { display: grid; gap: 6px; justify-items: start; padding: 12px 14px; border: 1.5px solid var(--line-2); border-radius: 12px; text-align: left; color: var(--text); }
+.mn-alvo { font-size: 13.5px; color: var(--muted); font-weight: 600; }
+.mn-word { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.mn-word strong { font-size: 21px; font-weight: 900; color: var(--danger); letter-spacing: .02em; }
+.mn-letter { width: 34px; height: 38px; display: grid; place-items: center; border-radius: 8px; font-size: 22px; font-weight: 900; background: var(--danger); color: var(--on-accent); }
+.mn-exp { margin: 0; font-size: 14px; line-height: 1.5; white-space: pre-line; }
+.lib-mn .mn-card { border: 0; padding: 0; }
 /* Revisão curta em cartões */
 .rc { padding: 0; overflow: hidden; max-width: 560px; width: 100%; margin: 0 auto; }
 .rc-top { padding: 14px 18px 10px; border-bottom: 1px solid var(--line); display: grid; gap: 8px; }

@@ -46,4 +46,23 @@ describe('conferência da apostila', () => {
     applyCheck(g, [p('s1.c1')]);
     expect(g.secoes[0]!.casos).toHaveLength(2);
   });
+  it('ficha da revisão: numera cada pedaço, corrige no lugar, tira item de bloco sem correção e refaz o esquema', () => {
+    const ficha = {
+      subtitulo: 's', conceito_chave: 'Prazo de seis meses.', icone: 'prazo' as const,
+      blocos: [{ titulo: 'Regra', icone: 'lei' as const, itens: ['Prazo de **seis meses**', 'Conta do conhecimento'] }],
+      sintese: 'A → B', como_cai: { afirmacao: 'Prazo é de um ano.', explicacao: 'São seis meses.', gabarito: 'Errado' as const },
+      distincao: { termos: 'A × B', explicacao: 'd' }, exemplo: { situacao: 's', solucao: 'r' }, pegadinha: { frase: '"p"', explicacao: 'Errado porque doze meses.' },
+      passo_mental: ['Ache'], para_fixar: ['Q?'],
+    };
+    const g = { ...guide(), ficha };
+    const ids = checkItems(g).map((i) => i.id);
+    expect(ids).toEqual(expect.arrayContaining(['fc.conceito', 'fc.b1.i1', 'fc.b1.i2', 'fc.sintese', 'fc.como', 'fc.peg', 'fc.passo1', 'fc.fix1']));
+    const r = applyCheck(g, [p('fc.conceito', 'seis meses', 'oito meses'), p('fc.b1.i2', 'inexistente', 'x'), p('fc.peg', 'nada', 'x'), p('fc.como')]);
+    expect(r.guide.ficha.conceito_chave).toBe('Prazo de oito meses.');
+    expect(r.guide.ficha.blocos[0]!.itens).toEqual(['Prazo de **seis meses**']);
+    expect(r.guide.esquema).toEqual([{ topico: 'Regra', itens: ['Prazo de seis meses'] }]);
+    expect(r.guide.ficha.pegadinha.explicacao).toBe('');
+    expect(r.guide.ficha.como_cai.afirmacao).toBe('');
+    expect(g.ficha.conceito_chave).toBe('Prazo de seis meses.');
+  });
 });

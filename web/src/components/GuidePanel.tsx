@@ -4,6 +4,8 @@ import { dropHotDisclaimer } from '../../../shared/ai/hot.ts';
 import { missingMark, splitMarks } from '../../../shared/ai/marks.ts';
 import { CASE_LABEL, contradictsAnswer, type GuideCase } from '../../../shared/ai/guide-cases.ts';
 import { MindMap } from './MindMap.tsx';
+import { Ficha, MnemonicCard } from './Ficha.tsx';
+import type { Ficha as FichaData } from '../../../shared/ai/guide.ts';
 import { ReviewCards } from './ReviewCards.tsx';
 import { allReviewCards } from '../../../shared/domain/review-cards.ts';
 import { guideSpeech } from '../../../shared/ai/speech.ts';
@@ -20,6 +22,7 @@ interface GuideContent {
   legislacao: { ref: string; comentario: string }[];
   memorizar?: string[]; pontos_banca: string[]; pegadinhas: string[]; resumo: string[];
   mnemonicos?: { alvo: string; mnemonico: string; explicacao: string }[];   // revisão curta (review-v1)
+  ficha?: FichaData;   // revisão curta (review-v4): ficha de uma página no lugar do mapa mental
   gatilhos?: { pista: string; resposta: string }[];
   questoes?: { enunciado: string; alternativas: string[]; gabarito: string; comentario: string }[];
   perguntas: { pergunta: string; resposta: string }[];
@@ -221,7 +224,9 @@ export function GuidePanel({ taskId, hasSession, initialDepth = 'completa', onGo
             <p className="lead">{cite(g.introducao)}</p>
             {!!g.objetivos?.length && <div className="guide-goals"><strong>Ao final, você vai saber</strong><ul>{g.objetivos.map((o, i) => <li key={i}>{o}</li>)}</ul></div>}
           </header>
-          {!!g.esquema?.length && (
+          {g.ficha ? (
+            <section {...reading('mapa')}><Ficha title={g.titulo} f={g.ficha} banca={g.perfil_banca?.banca} /></section>
+          ) : !!g.esquema?.length && (
             <section {...reading('mapa')}><h3>Mapa mental</h3>
               <MindMap title={g.titulo} branches={g.esquema} />
             </section>
@@ -254,9 +259,7 @@ export function GuidePanel({ taskId, hasSession, initialDepth = 'completa', onGo
           ))}
           {!!g.mnemonicos?.length && (
             <section {...reading('mnemonicos')}><h3>Mnemônicos</h3>
-              <div className="guide-mnemo">{g.mnemonicos.map((m, i) => (
-                <div key={i}><span className="faint small">{m.alvo}</span><br /><strong>{m.mnemonico}</strong><p>{m.explicacao}</p></div>
-              ))}</div>
+              <div className="guide-mnemo">{g.mnemonicos.map((m, i) => <MnemonicCard key={i} m={m} />)}</div>
             </section>
           )}
           {!!g.gatilhos?.length && (
