@@ -28,7 +28,7 @@ describe('casos da apostila', () => {
     expect(c!.explicacao).toBe('Nula, conforme o CF, art. 41, § 1º.');
   });
   it('em texto corrido leva a resposta', () => {
-    expect(caseText(ok as never)).toBe('Na prática: Ana foi demitida sem processo. Vale? Resposta: Não vale. Sem processo, a demissão é nula.');
+    expect(caseText(ok as never)).toBe('Resolva o caso: Ana foi demitida sem processo. Vale? Resposta: Não vale. Sem processo, a demissão é nula.');
   });
   it('a conferência limpa os casos e lê as citações deles', () => {
     const g = { titulo: 'T', introducao: '', objetivos: [], esquema: [], quadros: [], legislacao: [], memorizar: [], mnemonicos: [], gatilhos: [], pontos_banca: [], pegadinhas: [], resumo: [], questoes: [], perguntas: [], depende_legislacao: false,

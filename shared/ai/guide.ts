@@ -13,6 +13,8 @@ import { lawByKey, type LawEntry } from '../legal/registry.ts';
 // todas as apostilas já lidas. As novas saem com casos; o consumo registra "+casos" (CASES_TAG).
 export const GUIDE_PROMPT_VERSION = 'guide-v5';
 export const CASES_TAG = '+casos';
+// Linguagem sem bordões e sem definir o básico (2026-12-14): também sem mudar a versão, pelo mesmo motivo.
+export const TONE_TAG = '+tom2';
 // Revisão curta com versão própria: folha de memorização (mapa mental, mnemônicos, gatilhos), sem texto corrido nem
 // questões. Mudar só a revisão não refaz as apostilas completas.
 // review-v3: a revisão é feita em cartões, um por vez. Gatilhos e perguntas viram perguntas diretas, com resposta que
@@ -141,6 +143,7 @@ export const GuideOutline = Guide.pick({ titulo: true, introducao: true, objetiv
     titulo: z.string(),
     prioridade: Secao.shape.prioridade,
     cobre: z.string().describe('O que a seção explica, em 1 frase: os pontos e os artigos dela.'),
+    termos: z.array(z.string()).describe('Termos técnicos novos, próprios deste tema, que esta seção explica: 0 a 4. Cada termo numa seção só, a primeira que o usa. Sem vocabulário básico do concurso nem termos de temas já estudados.'),
   })).describe('3 a 6 seções, na ordem didática.'),
 });
 export type GuideOutline = z.infer<typeof GuideOutline>;
@@ -159,13 +162,13 @@ export function sectionGroups(n: number): number[][] {
   return [[0], rest.slice(0, half), rest.slice(half)].filter((g) => g.length);
 }
 
-const outlineText = (o: GuideOutline) => o.secoes.map((x, i) => `${i + 1}. ${x.titulo} (prioridade ${x.prioridade}): ${x.cobre}`).join('\n');
+const outlineText = (o: GuideOutline) => o.secoes.map((x, i) => `${i + 1}. ${x.titulo} (prioridade ${x.prioridade}): ${x.cobre}${x.termos?.length ? ` [explica: ${x.termos.join(', ')}]` : ''}`).join('\n');
 export function guideStage(step: { kind: 'roteiro' } | { kind: 'secoes'; outline: GuideOutline; indices: number[] } | { kind: 'extras'; outline: GuideOutline }): string {
-  if (step.kind === 'roteiro') return 'Nesta etapa, faça só o roteiro da apostila: título, introdução, objetivos, mapa mental e a lista de seções, cada uma com título, prioridade e o que ela cobre em 1 frase (com os artigos dela, se houver). Não escreva o texto das seções: ele vem nas etapas seguintes, a partir deste roteiro.';
+  if (step.kind === 'roteiro') return 'Nesta etapa, faça só o roteiro da apostila: título, introdução, objetivos, mapa mental e a lista de seções, cada uma com título, prioridade, o que ela cobre em 1 frase (com os artigos dela, se houver) e os termos novos que ela explica. Não escreva o texto das seções: ele vem nas etapas seguintes, a partir deste roteiro.';
   const roteiro = `Roteiro já definido da apostila "${step.outline.titulo}":\n${outlineText(step.outline)}`;
-  if (step.kind === 'extras') return `${roteiro}\nNesta etapa, faça só os quadros comparativos e a lei seca comentada desse tema. As seções são escritas em separado.`;
+  if (step.kind === 'extras') return `${roteiro}\nNesta etapa, faça só os quadros comparativos e a lei seca comentada desse tema. As seções são escritas em separado e já explicam os termos: não os defina de novo.`;
   const wanted = step.indices.map((i) => `${i + 1}. ${step.outline.secoes[i]!.titulo}`).join('; ');
-  return `${roteiro}\nNesta etapa, escreva só ${step.indices.length === 1 ? 'a seção' : 'as seções'} ${wanted}, com o título exatamente como no roteiro: texto e casos, cobrindo o que o roteiro diz. Tamanho de seção de apostila: 2 a 4 parágrafos curtos; seção de prioridade baixa, 1 ou 2 parágrafos. As outras seções são escritas em separado: não escreva o conteúdo delas nem o repita.${step.indices[0] === 0 ? ' Esta é a primeira seção: comece da base do tema.' : ''}`;
+  return `${roteiro}\nNesta etapa, escreva só ${step.indices.length === 1 ? 'a seção' : 'as seções'} ${wanted}, com o título exatamente como no roteiro: texto e casos, cobrindo o que o roteiro diz. Tamanho de seção de apostila: 2 a 4 parágrafos curtos; seção de prioridade baixa, 1 ou 2 parágrafos. As outras seções são escritas em separado: não escreva o conteúdo delas nem o repita. Explique só os termos que o roteiro marca em "explica" ${step.indices.length === 1 ? 'nesta seção' : 'nestas seções'}; os demais são conhecidos ou explicados em outra seção: use-os direto.${step.indices[0] === 0 ? ' Esta é a primeira seção: comece pela regra central do tema, sem apresentar o vocabulário básico.' : ''}`;
 }
 
 // Junta o roteiro com o que já foi escrito: seção sem texto ainda é pendente.
@@ -311,16 +314,30 @@ const CASE_RULES = (ce: boolean, banca: string) => `- casos: o aluno resolve no 
   - O enunciado traz todos os fatos de que a resposta depende. Se a regra tem condição ("bens imóveis que assegurem o pagamento", "desde que…", "salvo se…"), o enunciado diz se ela está cumprida ("tem um imóvel de valor suficiente para cobrir custas e honorários"); nunca deixe a resposta depender de um fato que o aluno precisa supor.
   - Escreva a explicação primeiro e só então a resposta: a resposta é a opção que a explicação justifica, com os mesmos números, prazos e sujeitos. Confira número por número antes de fechar o caso.
   - Uma única opção correta, sem ambiguidade; as erradas são confusões reais de quem estuda o tema. Opções curtas e de tamanho parecido: a correta nunca é a mais longa nem a única com justificativa (a justificativa vai na explicação). Varie a posição da correta. A explicação diz por que e termina pela regra. Casos diferentes entre si e diferentes dos exemplos do texto.`;
-// Tom de professor explicando em aula, para quem nunca estudou o assunto. O termo técnico fica (a prova usa), mas
-// sempre traduzido. Na revisão curta, os itens continuam de uma linha.
-const VOICE_RULES = `Linguagem (obrigatório):
-- Escreva como um professor explicando em aula para um aluno que nunca estudou o assunto: fale com o aluno ("você"), em tom próximo e encorajador, como numa conversa, sem gíria.
-- Explique primeiro a ideia com palavras do dia a dia e só depois dê o nome técnico. Todo termo técnico, na primeira vez que aparece, vem com o significado em palavras simples (ex.: "citação, que é o ato de avisar oficialmente a pessoa de que existe um processo contra ela"). Mantenha os termos técnicos, porque a prova usa, mas nunca sem tradução.
-- Ao comentar um artigo, diga primeiro o que ele quer dizer, como quem traduz para o aluno ("Na prática, o artigo diz que…"), e depois o detalhe que cai na prova.
-- Use exemplos concretos, com pessoas e situações do dia a dia ou da rotina do cargo ("Imagine que o oficial de justiça chega à casa de Maria…").
-- Frases curtas e na ordem direta (quem faz o quê), um assunto por parágrafo. Nada de juridiquês ou palavra rebuscada ("outrossim", "destarte", "consoante", "ex vi", "mister", "hodiernamente") nem latim sem tradução.
-- Antecipe a dúvida do aluno e responda ("E se a pessoa não estiver em casa? Aí…"), e ligue as partes ("Agora que você entendeu a regra, vamos às exceções").
+// Tom de professor explicando em aula, para quem está se preparando para o concurso: acessível, mas sem tratar o aluno
+// como leigo. Antes a regra era traduzir todo termo técnico para quem "nunca estudou", com frases-modelo entre aspas: a IA
+// definia "mandado" a esta altura do estudo e copiava os modelos (média de 8 "na prática" e 7 "ou seja" por apostila, em
+// 61 apostilas até 2026-12-14). Por isso as regras abaixo não trazem frases prontas, só um
+// parágrafo inteiro como modelo de tom: sem ele, cortar os bordões deixou o texto com cara de doutrina.
+const voiceRules = (deep: boolean) => `Linguagem (obrigatório):
+- Escreva como um bom professor de cursinho em aula: fale com o aluno ("você"), em tom próximo e direto, sem gíria. ${deep ? 'O aluno já estudou este tema.' : 'O aluno já estuda para este concurso: o tema é novo para ele, o mundo do concurso não.'}
+- Acessível não é definir palavra conhecida: é explicar a regra como você a contaria em voz alta. Diga quem faz o quê, quando e o que acontece se não fizer, e por que a regra existe quando isso ajuda a lembrar. Não copie a redação da lei nem escreva como livro de doutrina ("restando assegurada", "ostenta", "diploma impugnado", "dilação pericial"); do texto da lei, use literalmente só as palavras que a banca cobra.
+- Modelo de tom (siga o jeito, nunca o conteúdo nem as frases): "A citação por hora certa resolve um problema comum: o réu que se esconde. O oficial foi duas vezes, não achou ninguém e desconfia de que ele está fugindo. Então avisa alguém da família ou um vizinho de que volta no dia útil seguinte, na hora marcada. Se o réu sumir de novo, a citação vale do mesmo jeito. Conte as idas antes de marcar a alternativa: são duas, não três."
+- Vocabulário básico do concurso e do cargo (ex.: processo, juiz, autos, mandado, despacho, citação, intimação, réu, servidor, recurso, prazo, requerimento, deferir, requisição), expressão que se explica sozinha (ex.: reforço policial) e os termos dos temas que o aluno já estudou: use direto, sem definir e sem contar uma história para apresentá-los. A exceção é quando o próprio termo é o assunto do tema: aí ensine o conceito com a precisão que a prova cobra.
+- Termo técnico novo, próprio deste tema: explique uma única vez, em poucas palavras, dentro da frase em que aparece, e depois use-o normalmente. Nunca defina o mesmo termo de novo.
+- Ritmo: comece cada seção direto no que importa (a regra, a dúvida que ela resolve ou o erro que derruba candidatos), sem aquecimento. Cada frase traz informação nova: não diga a regra e em seguida a mesma regra com outras palavras, nem feche o parágrafo repetindo o que acabou de dizer.
+- Ao comentar um artigo, vá direto ao que ele determina, com palavras simples, e ao detalhe que cai na prova.
+- Sem bordões: "na prática", "ou seja", "isto é", "imagine que", "em outras palavras", "vamos começar", "agora vem", "guarde", "atenção", "a banca gosta de" e "a prova cobra" aparecem no máximo uma vez cada no que você escrever agora, e de preferência nenhuma. Varie o começo das seções e dos parágrafos.
+- Dinâmica: alterne regra, situação concreta e a dúvida que o aluno teria, respondida na hora. Pelo menos uma situação concreta por seção, curta, com pessoas ou a rotina do cargo, entrando direto na situação ("Maria se recusa a assinar o recibo: …").
+- Frases curtas (em geral até 20 palavras) e na ordem direta, um assunto por parágrafo. Lista longa da lei vira frases separadas ou só os itens que caem. Nada de juridiquês ou palavra rebuscada ("outrossim", "destarte", "consoante", "ex vi", "mister", "hodiernamente") nem latim sem tradução.
 - Simplificar a linguagem nunca muda o conteúdo: prazos, números, sujeitos e exceções continuam exatos, como no texto da lei.`;
+// Temas que o estudante já concluiu: só no prompt, fora da chave do cache. A apostila é compartilhada, então o efeito é
+// só dispensar definições (quem ainda não viu o termo tem o dicionário na tela); nunca deixar conteúdo do tema de fora.
+export const MAX_STUDIED = 40;
+export const studiedNote = (titles: string[]) => {
+  const t = [...new Set(titles.map((x) => x.trim()).filter(Boolean))].slice(0, MAX_STUDIED);
+  return t.length ? `Temas que o aluno já estudou (use os termos deles sem definir; não deixe de fora nenhum ponto do tema desta sessão por causa desta lista):\n${t.map((x) => `- ${x.slice(0, 120)}`).join('\n')}` : '';
+};
 const REVIEW_VOICE = `Linguagem (obrigatório): cada item continua curto, de uma linha, mas em palavras simples, como o professor resumiria no quadro. Termo técnico vem com o significado em poucas palavras quando não for óbvio (ex.: "citação = aviso oficial do processo"). Nada de juridiquês. Prazos, números e exceções exatos, como na lei.`;
 const L = REVIEW_LIMITS;
 const REVIEW_RULES = `- Revisão curta: nada de texto corrido nem questões de fixação. Cada item cabe numa linha. Não repita a mesma informação em campos diferentes.
@@ -376,7 +393,7 @@ ${juris.length
 - Siga o texto da lei fornecido; ele é a versão vigente.
 ${fontes.length ? '- Trechos de obras abertas: use como referência do conteúdo e, quando divergirem da sua memória, siga os trechos. Explique com suas palavras, sem copiar frases, e cite a obra no formato do colchete (ex.: "Guia do Writer 7.1, p. 45") onde seguir uma explicação dela.' : ''}
 ${!full ? REVIEW_RULES : [texto && (deep ? DEEP_TEXT : view ? VIEW_TEXT : FULL_TEXT), pratica && (deep ? DEEP_PRACTICE : FULL_PRACTICE)].filter(Boolean).join('\n')}
-${full ? VOICE_RULES : REVIEW_VOICE}
+${full ? voiceRules(deep) : REVIEW_VOICE}
 ${full && texto ? CASE_RULES(ce, p.banca) : ''}
 ${texto ? '- quadros: compare só o que a banca costuma confundir (espécies, prazos, requisitos, diferenças entre institutos). Sem quadro se o tema não tiver o que comparar.' : ''}
 ${pratica ? '- memorizar: só números, prazos, quóruns e listas que estejam nos trechos de lei ou no conteúdo do edital, nunca de memória. Vazio se não houver.' : ''}

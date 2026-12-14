@@ -9,7 +9,7 @@ export type GuideCaseKind = 'na_pratica' | 'parece_mas_nao' | 'questao';
 export interface GuideCase { apos: number; tipo: GuideCaseKind; enunciado: string; opcoes: string[]; correta: number; explicacao: string; resposta?: string }
 type RawCase = Partial<GuideCase>;
 
-export const CASE_LABEL: Record<GuideCaseKind, string> = { na_pratica: 'Na prática', parece_mas_nao: 'Parece, mas não é', questao: 'Questão estilo banca' };
+export const CASE_LABEL: Record<GuideCaseKind, string> = { na_pratica: 'Resolva o caso', parece_mas_nao: 'Parece, mas não é', questao: 'Questão estilo banca' };
 export const MAX_CASES_PER_SECTION = 5;
 
 const tidy = (t: string) => t.replace(/\[([^\]\n]{2,80}?\bart\.[^\]\n]*)\]/g, '$1').replace(/\.{2,}/g, '.').trim();

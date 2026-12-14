@@ -12,7 +12,7 @@
 // Não há "gerar de novo" pelo estudante (economia de créditos): uma apostila existente é sempre reaproveitada.
 import { GeminiError, generateJson, type GeminiUsage } from '../../../shared/ai/gemini.ts';
 import type { z } from 'zod';
-import { applyBoardEvidence, BOARD_SAMPLE_MAX, CASES_TAG, boardSample, Guide, guideCacheKey, GuideExtras, guideExtrasJsonSchema, GuideOutline, guideOutlineJsonSchema, GuideSections, guideSectionsJsonSchema, guideStage, mergeReviewHalves, reviewHalfJsonSchema, ReviewHalves, reviewStage, sectionGroups, textFromOutline, guidePracticeJsonSchema, GuidePractice, GuideText, guideTextJsonSchema, guideVersion, guidePrompt, mergeGuide, partialGuide, lawKeys, topicKeys, trimReview, unlistedLaws, verifyGuide, guideCitationText, type BoardQuestion, type GuideDepth } from '../../../shared/ai/guide.ts';
+import { applyBoardEvidence, BOARD_SAMPLE_MAX, CASES_TAG, MAX_STUDIED, studiedNote, TONE_TAG, boardSample, Guide, guideCacheKey, GuideExtras, guideExtrasJsonSchema, GuideOutline, guideOutlineJsonSchema, GuideSections, guideSectionsJsonSchema, guideStage, mergeReviewHalves, reviewHalfJsonSchema, ReviewHalves, reviewStage, sectionGroups, textFromOutline, guidePracticeJsonSchema, GuidePractice, GuideText, guideTextJsonSchema, guideVersion, guidePrompt, mergeGuide, partialGuide, lawKeys, topicKeys, trimReview, unlistedLaws, verifyGuide, guideCitationText, type BoardQuestion, type GuideDepth } from '../../../shared/ai/guide.ts';
 import { applyCheck, CHECK_PROMPT_VERSION, checkItems, checkPrompt, GuideCheck, guideCheckJsonSchema } from '../../../shared/ai/guide-check.ts';
 import { normalizeText } from '../../../shared/ai/notice.ts';
 import { cleanMnemonics, MNEMO_MORE_VERSION, MoreMnemonics, moreMnemonicsJsonSchema, moreMnemonicsPrompt, type MnemonicItem, type MnemoSheet } from '../../../shared/ai/more-mnemonics.ts';
@@ -117,6 +117,15 @@ async function boardEvidence(admin: Admin, ownerId: string, ctx: GuideContext): 
 // Espera máxima pelos mais cobrados antes de escrever: sem eles a apostila só perde os destaques.
 const HOT_WAIT_MS = 12_000;
 
+// Temas que o estudante já concluiu, do mais recente ao mais antigo: a apostila não define de novo os termos deles. Falha
+// aqui só tira a lista.
+async function studiedTitles(admin: Admin, ownerId: string, sessionId: string): Promise<string[]> {
+  const { data, error } = await admin.from('tasks').select('title, session_id').eq('owner_id', ownerId).eq('kind', 'theory').not('done_at', 'is', null)
+    .neq('session_id', sessionId).order('done_at', { ascending: false }).limit(MAX_STUDIED * 2);
+  if (error) console.error('temas estudados:', error.message);
+  return (data ?? []).map((t) => String(t.title ?? ''));
+}
+
 // Tempo que resta até o prazo; pouco demais para uma chamada à IA, falha já (e o catch grava o estado certo).
 function remaining(deadline: number) {
   const left = deadline - Date.now();
@@ -129,7 +138,8 @@ async function generate(admin: Admin, ownerId: string, jobId: string, ctx: Guide
   const { model, apiKey } = aiFor('guide'), started = Date.now();
   // Destaques dos mais cobrados e seções sem trecho: só no prompt (a chave do cache não muda).
   const hot = await ensureHot(admin, ownerId, ctx.hot, HOT_WAIT_MS);
-  const notes = [hotGuideNote(hot), ctx.omitted.length ? `A sessão tem mais artigos do que os trechos acima; ficaram de fora estas seções: ${ctx.omitted.slice(0, 20).join('; ')}. Na introdução, diga ao candidato para lê-las na lei seca.` : ''].filter(Boolean);
+  const studied = ctx.input.depth === 'revisao' ? [] : await studiedTitles(admin, ownerId, ctx.sessionId);
+  const notes = [studiedNote(studied), hotGuideNote(hot), ctx.omitted.length ? `A sessão tem mais artigos do que os trechos acima; ficaram de fora estas seções: ${ctx.omitted.slice(0, 20).join('; ')}. Na introdução, diga ao candidato para lê-las na lei seca.` : ''].filter(Boolean);
   const input = { ...ctx.input, notes };
   let usage: GeminiUsage | null = null, text: GuideText | null = null, split = false, saved: Guide | null = null;
   const add = (u: GeminiUsage) => { usage = usage ? { inputTokens: usage.inputTokens + u.inputTokens, outputTokens: usage.outputTokens + u.outputTokens, thinkingTokens: usage.thinkingTokens + u.thinkingTokens } : u; };
@@ -204,7 +214,7 @@ async function generate(admin: Admin, ownerId: string, jobId: string, ctx: Guide
     }
     await admin.from('ai_jobs').update({ status: 'succeeded', finished_at: new Date().toISOString() }).eq('id', jobId);
     // "+partes": escrita em partes (a chave do cache continua a da versão do prompt, para não refazer as apostilas já feitas).
-    await logUsage(admin, { ownerId, jobId, operation: 'study_guide', model, promptVersion: `${guideVersion(input.depth)}${split || input.depth === 'revisao' ? '+partes' : ''}${input.depth === 'revisao' ? '' : CASES_TAG}`, usage, latencyMs: Date.now() - started, status: 'ok' });
+    await logUsage(admin, { ownerId, jobId, operation: 'study_guide', model, promptVersion: `${guideVersion(input.depth)}${split || input.depth === 'revisao' ? '+partes' : ''}${input.depth === 'revisao' ? '' : CASES_TAG + TONE_TAG}`, usage, latencyMs: Date.now() - started, status: 'ok' });
     // Já com a apostila na tela: a conferência corrige o que estiver errado, e os artigos relacionados chegam em seguida.
     if (saved && deadline - Date.now() > CHECK_MIN_MS) await checkGuide(admin, ownerId, ctx, key, saved, deadline).catch((e) => console.error('conferência:', e));
     if (wantsRelated(input.depth) && deadline - Date.now() > RELATED_MIN_MS) await ensureRelated(admin, ownerId, ctx, key).catch((e) => console.error('related:', e));

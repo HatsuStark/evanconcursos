@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyBoardEvidence, boardSample, guideCacheKey, guidePrompt, lawKeys, pickSimilarGuide, roleSpecific, topicKeys, trimReview, clipText, cuePista, guideVersion, REVIEW_LIMITS, unlistedLaws, verifyGuide, type BoardQuestion, Guide, mergeGuide, partialGuide } from './guide.ts';
+import { applyBoardEvidence, boardSample, guideCacheKey, guidePrompt, lawKeys, pickSimilarGuide, roleSpecific, topicKeys, trimReview, clipText, cuePista, guideVersion, REVIEW_LIMITS, unlistedLaws, verifyGuide, type BoardQuestion, Guide, mergeGuide, partialGuide, MAX_STUDIED, studiedNote } from './guide.ts';
 
 const law = [{ ref: 'CP, art. 312', text: 'x'.repeat(100) }, { ref: 'CP, art. 313', text: 'y'.repeat(80) }];
 const base = { depth: 'completa' as const, subject: 'Direito Penal', banca: 'VUNESP', topics: ['Peculato', 'Concussão'], law };
@@ -192,6 +192,21 @@ describe('apostila em duas partes', () => {
   });
 });
 
+describe('linguagem', () => {
+  it('não trata o aluno como leigo nem dá bordões como modelo', () => {
+    for (const depth of ['completa', 'aprofundamento'] as const) {
+      const p = guidePrompt({ ...promptBase, depth, part: 'texto' });
+      expect(p).not.toMatch(/nunca estudou o assunto|Na prática, o artigo diz|Imagine que o oficial/);
+      expect(p).toMatch(/Sem bordões/);
+    }
+  });
+  it('temas já estudados: sem repetição, com teto, e nada quando não há', () => {
+    expect(studiedNote([])).toBe('');
+    expect(studiedNote(['Citação', 'Citação ', 'Penhora']).match(/^- /gm)).toHaveLength(2);
+    expect(studiedNote(Array.from({ length: 99 }, (_, i) => `T${i}`)).match(/^- /gm)).toHaveLength(MAX_STUDIED);
+  });
+});
+
 describe('apostila em partes', () => {
   it('1ª seção sozinha e as demais em até dois grupos', async () => {
     const { sectionGroups } = await import('./guide.ts');
@@ -203,9 +218,9 @@ describe('apostila em partes', () => {
   it('as etapas levam o roteiro e pedem só a sua parte', async () => {
     const { guideStage, textFromOutline, partialGuide } = await import('./guide.ts');
     const outline = { titulo: 'Crase', introducao: 'i', objetivos: [], esquema: [], secoes: [
-      { titulo: 'Regra geral', prioridade: 'alta' as const, cobre: 'a + a' }, { titulo: 'Casos proibidos', prioridade: 'media' as const, cobre: 'antes de verbo' }] };
+      { titulo: 'Regra geral', prioridade: 'alta' as const, cobre: 'a + a', termos: ['termo regente'] }, { titulo: 'Casos proibidos', prioridade: 'media' as const, cobre: 'antes de verbo', termos: [] }] };
     const st = guideStage({ kind: 'secoes', outline, indices: [1] });
-    expect(st).toMatch(/1\. Regra geral \(prioridade alta\): a \+ a/);
+    expect(st).toMatch(/1\. Regra geral \(prioridade alta\): a \+ a \[explica: termo regente\]/);
     expect(st).toMatch(/escreva só a seção 2\. Casos proibidos/);
     expect(st).not.toMatch(/primeira seção/);
     expect(guideStage({ kind: 'secoes', outline, indices: [0] })).toMatch(/primeira seção/);
