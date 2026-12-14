@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseLawHtml, parseNormsText } from './parse.ts';
-import { ownLawEntry, preferOfficial, shortCitation, unlistedNorms, uploadUrn } from './norms.ts';
+import { ownLawEntry, preferOfficial, shortCitation, pdfIsNorm, unlistedNorms, uploadUrn } from './norms.ts';
 import { aiLawRefs, citesUnlistedLaw, findLawRefs, inRanges, mergeLawRefs, rangesOrFilter, noticeLawKeys, parseRanges, rangesLabel, resolveSessionRefs, sessionLawRefs, storedLawRefs, withWholeTitleLaws } from './refs.ts';
 
 // Trecho real do HTML do CPP no normas.leg.br (estrutura preservada).
@@ -276,7 +276,29 @@ describe('filtro dos artigos no banco', () => {
   });
 });
 
+describe('PDF da norma enviada', () => {
+  const n = unlistedNorms('Resolução TJSP 850/2021')[0]!;
+  it('aceita a norma pedida, com o número no título, com quebra ou só no rodapé', () => {
+    expect(pdfIsNorm('PODER JUDICIÁRIO\nRESOLUÇÃO Nº 850/2021\nCONSIDERANDO a Resolução CNJ nº 227/2016\nArt. 1º Entende-se', n)).toBe(true);
+    expect(pdfIsNorm('Vide Resolução nº 963/2025\nRESOLUÇÃO Nº 850/2021\nArt. 1º Entende-se', n)).toBe(true);
+    expect(pdfIsNorm('Art. 1º Entende-se\nArt. 2º São\nRESOLUÇÃO Nº 850/2021', n)).toBe(true);
+    expect(pdfIsNorm('LEI Nº 11.608, DE 29 DE DEZEMBRO DE 2003\nArtigo 1º A taxa', unlistedNorms('Lei 11.608/2003')[0]!)).toBe(true);
+  });
+  it('recusa outra norma, mesmo a que altera a pedida', () => {
+    expect(pdfIsNorm('RESOLUÇÃO Nº 963/2025\nAltera a Resolução nº 850/2021\nArt. 1º O art. 9º', n)).toBe(false);
+    expect(pdfIsNorm('Apostila de informática\nArt. 1º qualquer coisa\nArt. 2º outra', n)).toBe(false);
+  });
+});
+
 describe('lei citada no título sem artigos', () => {
+  it('nem o título nem o item citam artigo: a norma entra inteira, sem a lei principal da matéria', () => {
+    const t = 'Teletrabalho: Resolução TJSP 850/2021, conceitos, modalidades e requisitos de adesão', u = unlistedNorms(t)[0]!;
+    const own = ownLawEntry({ law_key: u.key, short_name: u.citation, name: u.citation, urn: uploadUrn('u1', u.key), match_pattern: u.pattern })!;
+    expect(resolveSessionRefs(null, t, ['6.1. Resolução TJSP nº 850/2021 (Regulamenta o teletrabalho)'], 'Legislação Interna', [own])).toEqual([{ law: 'res-tjsp-850-2021', ranges: [] }]);
+    expect(resolveSessionRefs(null, t, [], 'Legislação Interna')).toEqual([]);
+    expect(resolveSessionRefs(null, 'Teoria do crime', [], 'Direito Penal')).toEqual([]);
+  });
+
   // Lei estadual achada para todos (owner nulo), como a do edital do TJ SP.
   const taxa = ownLawEntry({ law_key: 'sp-lei-11608-2003', short_name: 'Lei SP 11.608/2003', name: 'Lei estadual SP 11.608/2003', urn: 'ctresb:sp:lei:11608:2003', match_pattern: unlistedNorms('Lei 11.608/2003')[0]!.pattern })!;
   const title = 'Taxa judiciária e Normas da CGJ: Lei SP 11.608/2003 e NSCGJ, Tomo I, Cap. I, arts. 1º a 4º';

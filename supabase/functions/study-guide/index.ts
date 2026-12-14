@@ -145,6 +145,7 @@ async function generate(admin: Admin, ownerId: string, jobId: string, ctx: Guide
   const add = (u: GeminiUsage) => { usage = usage ? { inputTokens: usage.inputTokens + u.inputTokens, outputTokens: usage.outputTokens + u.outputTokens, thinkingTokens: usage.thinkingTokens + u.thinkingTokens } : u; };
   const save = async (content: Guide | (Guide & { parcial: true }), board: number) => {
     const v = verifyGuide(applyBoardEvidence(content, input.banca, board), articles, input.subject, ctx.extra, input.juris);
+    if (ctx.fromUpload) Object.assign(v.guide, { norma_enviada: true });
     const { error } = await admin.from('study_guides').upsert({
       cache_key: key, depth: input.depth, subject_name: input.subject, subject_key: normalizeText(input.subject), banca: normalizeText(input.banca), topic_keys: topicKeys(input.topics),
       title: input.title, content: v.guide, sources: lawKeys(input.law, [...input.juris, ...input.fontes]), unlisted_sources: unlistedLaws([input.title, ...input.topics].join('\n')), unverified: v.unverified,

@@ -71,6 +71,20 @@ export function unlistedStarts(text: string, extra: LawEntry[] = []): number[] {
   return [...text.matchAll(CITATION)].filter((m) => !known.some((l) => new RegExp(l.match.source, 'i').test(m[0]))).map((m) => m.index!);
 }
 
+// O PDF é da norma pedida? Confere o que vem antes do Art. 1º: a primeira norma do mesmo tipo citada ali, ou uma linha de
+// título, precisa ter o número pedido. Assim, a Resolução 963 que "altera a Resolução 850" não passa pela 850. Sem nenhuma
+// citação no começo, basta o número aparecer em algum lugar (cabeçalho, rodapé).
+export function pdfIsNorm(text: string, n: Pick<UnlistedNorm, 'kind' | 'num'>): boolean {
+  const re = KINDS.find((k) => k.slug === n.kind)?.re;
+  if (!re) return true;
+  const cite = String.raw`(?:${re})[^\d\n]{0,60}?(\d{1,3}(?:\.\d{3})+|\d{1,6})(?![\d.]*\d)`;
+  const nums = (t: string, flags: string, prefix = '') => [...t.matchAll(new RegExp(prefix + cite, flags))].map((m) => m[1]!.replace(/\./g, ''));
+  const art1 = text.search(/^\s*(?:Art\.|Artigo)\s*1\s*(?:º|°|o\b)/m), head = art1 >= 0 ? text.slice(0, art1) : text.slice(0, 5000);
+  const inHead = nums(head, 'gi');
+  if (inHead.length) return inHead[0] === n.num || nums(head, 'gim', String.raw`^\s*`).includes(n.num);
+  return nums(text, 'gi').includes(n.num);
+}
+
 // Norma enviada pelo estudante (linha de legal_norms com owner_id) como entrada de registro.
 export interface OwnNormRow { law_key: string; short_name: string; name: string; urn: string; match_pattern: string | null }
 export function ownLawEntry(r: OwnNormRow): LawEntry | null {

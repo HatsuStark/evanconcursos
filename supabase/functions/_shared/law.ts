@@ -5,7 +5,7 @@ import { sourceRef } from '../../../shared/ai/guide.ts';
 import { inRanges, rangesOrFilter, resolveSessionRefs, type LawRef } from '../../../shared/legal/refs.ts';
 import { lawByKey, type LawEntry } from '../../../shared/legal/registry.ts';
 import { selectArticles } from '../../../shared/legal/select.ts';
-import { lawExcerpts } from '../../../shared/legal/excerpt.ts';
+import { LAW_BUDGET, lawExcerpts } from '../../../shared/legal/excerpt.ts';
 import { ownLaws } from './legal.ts';
 
 export const MAX_ARTICLES = 25;
@@ -37,8 +37,11 @@ export async function loadLawSources(admin: SupabaseClient, p: { title: string; 
     provided.push(...(arts ?? []).filter((a) => !r.ranges.length || inRanges(r.ranges, a.num, a.suffix)).map((a) => ({ lawKey: r.law, ...a, heading: a.heading ?? '' })));
   }
   // Cabe tudo: todos. Senão, todos os assuntos da sessão (não só os primeiros artigos), puxando os mais cobrados.
+  // Norma curta citada por inteiro (ex.: resolução de 39 artigos) também vai toda quando o texto cabe no orçamento: com o
+  // corte em 25, um terço da resolução ficava de fora sem aviso.
   let articles = provided, omitted: string[] = [];
-  if (provided.length > MAX_ARTICLES) {
+  const whole = refs.every((r) => !r.ranges.length) && provided.length <= WHOLE_LAW_MAX && provided.reduce((n, a) => n + a.text.length, 0) <= LAW_BUDGET;
+  if (provided.length > MAX_ARTICLES && !whole) {
     const hot = p.hot ? await p.hot(refs, provided, extra).catch((e) => { console.error('mais cobrados:', e); return []; }) : [];
     const hotKeys = new Set(hot);
     ({ picked: articles, omitted } = selectArticles(provided.map((a) => ({ ...a, hot: hotKeys.has(`${a.lawKey}:${a.label}`) })), MAX_ARTICLES, { title: p.title, topics: p.topics }));

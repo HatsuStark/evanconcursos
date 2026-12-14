@@ -5,6 +5,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { guideCacheKey, guideVersion, lawKeys, MAX_GUIDE_FONTES, MAX_GUIDE_JURIS, pickSimilarGuide, roleSpecific, topicKeys, type GuideDepth, type GuideJuris, type GuideSource } from '../../../shared/ai/guide.ts';
 import { hotArticleKeys, type HotInput } from '../../../shared/ai/hot.ts';
 import { normalizeText } from '../../../shared/ai/notice.ts';
+import { isUpload } from '../../../shared/legal/norms.ts';
 import { lawByKey } from '../../../shared/legal/registry.ts';
 import { ensureHot, hotLaws } from './hot.ts';
 import { topicJuris } from './juris.ts';
@@ -42,9 +43,11 @@ export async function resolve(db: SupabaseClient, admin: SupabaseClient, ownerId
       .then((r) => (r.ai ? r.items.slice(0, MAX_GUIDE_FONTES).map((i) => ({ ref: i.ref, text: i.text.slice(0, 1400) })) : []))
       .catch((e) => { console.error('fontes:', e); return []; })
     : [];
+  // Artigo que vem de PDF enviado pelo estudante: não há garantia de que o texto é o oficial.
+  const fromUpload = articles.some((a) => { const l = lawByKey(a.lawKey, extra); return !!l && isUpload(l); });
   const input = { depth, banca, subject: subject!.name, title: session!.title, topics, law, juris, fontes };
   return {
-    extra, input, key: guideCacheKey({ ...input, cargo: String(notice?.role_name ?? '') }), articles, noticeId: subject!.notice_id as string, cargo: (notice?.role_name ?? '') as string,
+    extra, fromUpload, input, key: guideCacheKey({ ...input, cargo: String(notice?.role_name ?? '') }), articles, noticeId: subject!.notice_id as string, cargo: (notice?.role_name ?? '') as string,
     duties: String(notice?.role_duties ?? ''), otherRoles: ((notice?.structure as { otherRoles?: string[] } | null)?.otherRoles ?? []) as string[],
     sessionId: task.session_id, subjectId: task.subject_id, keyword: (session?.keyword ?? '') as string,
     organization: String(notice?.organization ?? ''),
@@ -55,13 +58,16 @@ export type GuideContext = NonNullable<Awaited<ReturnType<typeof resolve>>>;
 
 // 1) Apostila igual (mesmo conteúdo); 2) semelhante (mesma matéria/banca/profundidade, mesmos artigos,
 // tópicos e título parecidos), de qualquer sessão ou estudante. Só gera com a IA quando não há nenhuma.
-export async function findGuide(admin: SupabaseClient, { input, key }: GuideContext) {
+// Apostila feita com PDF enviado só serve a quem tem o mesmo texto (a chave leva o tamanho de cada artigo): um PDF errado
+// de um estudante não chega a outro pela semelhança.
+export async function findGuide(admin: SupabaseClient, { input, key, fromUpload }: GuideContext) {
   const { data: cached } = await admin.from('study_guides').select('*').eq('cache_key', key).maybeSingle();
   if (cached) return cached;
   // Apostila de tema do cargo só serve para o mesmo cargo: aí não vale a de tema parecido.
-  if (roleSpecific(input)) return null;
-  const { data: similar } = await admin.from('study_guides').select('*').eq('subject_key', normalizeText(input.subject)).eq('depth', input.depth)
+  if (roleSpecific(input) || fromUpload) return null;
+  const { data: found } = await admin.from('study_guides').select('*').eq('subject_key', normalizeText(input.subject)).eq('depth', input.depth)
     .eq('banca', normalizeText(input.banca)).eq('prompt_version', guideVersion(input.depth)).order('created_at', { ascending: false }).limit(60);
-  const hit = pickSimilarGuide({ title: input.title, topics: topicKeys(input.topics), law: lawKeys(input.law, [...input.juris, ...input.fontes]) }, similar ?? []);
-  return hit >= 0 ? similar![hit] : null;
+  const similar = (found ?? []).filter((g) => !g.content?.norma_enviada);
+  const hit = pickSimilarGuide({ title: input.title, topics: topicKeys(input.topics), law: lawKeys(input.law, [...input.juris, ...input.fontes]) }, similar);
+  return hit >= 0 ? similar[hit] : null;
 }

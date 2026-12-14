@@ -184,8 +184,12 @@ export function withWholeTitleLaws(refs: LawRef[], title: string, extra: LawEntr
 }
 
 // Artigos de lei da sessão: os gravados na montagem; sem eles (plano antigo), os lidos do título. Mais as leis que o
-// título nomeia sem artigo, inteiras (quem usa decide se a lei é curta o bastante para entrar toda).
+// título nomeia sem artigo, inteiras (quem usa decide se a lei é curta o bastante para entrar toda). Vale também quando nem
+// o título nem o item citam artigo ("Teletrabalho: Resolução TJSP 850/2021"): antes a norma sumia da apostila, embora a
+// aba Lei seca a mostrasse, e a aula saía de memória.
 export function resolveSessionRefs(stored: unknown, title: string, topics: string[], subject = '', extra: LawEntry[] = []): LawRef[] {
   const stored2 = storedLawRefs(stored);
-  return stored2 ? withWholeTitleLaws(stored2, title, extra) : sessionLawRefs(title, topics, subject, extra);
+  if (stored2) return withWholeTitleLaws(stored2, title, extra);
+  const read = sessionLawRefs(title, topics, subject, extra);
+  return read.length ? read : withWholeTitleLaws([], title, extra);
 }

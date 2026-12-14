@@ -6,7 +6,7 @@
 // separado por artigo (parseNormsText) e gravado só para ele: não há como garantir que o PDF é o oficial, então a norma
 // não vale para os outros estudantes.
 import { parseNormsText } from '../../../shared/legal/parse.ts';
-import { shortCitation, unlistedNorms, uploadUrn } from '../../../shared/legal/norms.ts';
+import { pdfIsNorm, shortCitation, unlistedNorms, uploadUrn } from '../../../shared/legal/norms.ts';
 import { adminClient, CORS, json, requireUser } from '../_shared/http.ts';
 
 const MAX_PAGES = 5000, MAX_PAGE_CHARS = 20_000, MAX_TOTAL_CHARS = 12_000_000;
@@ -37,6 +37,10 @@ Deno.serve(async (req) => {
     const articles = parseNormsText(pages.map((t, i) => `\n=== PÁGINA ${i + 1} ===\n${t}`).join(''));
     if (articles.length < 2) {
       return json(422, { error: 'Não achei artigos ("Art. 1º", "Art. 2º"…) no PDF. Confira se é o texto da norma, com texto selecionável (não escaneado).' });
+    }
+    // PDF de outra norma: a apostila e as questões sairiam com a lei errada.
+    if (!pdfIsNorm(pages.join('\n'), norm)) {
+      return json(422, { error: `Este PDF não parece ser da norma pedida (${norm.citation}). Confira o número no começo do documento e envie o texto dela.` });
     }
     // Trecho da norma (ex.: material de cursinho só com os artigos de um edital): as sessões, a apostila e as questões de
     // outros artigos ficariam sem texto. Pede a norma inteira.
