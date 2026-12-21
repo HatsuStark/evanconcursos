@@ -61,6 +61,8 @@ const CITES_TEXT = new RegExp([
   // Tirinha, charge e afins: sem a imagem nem a transcrição, não há o que ler.
   String.raw`\b(d|n|pel)?[ae]ss?[ae]s?\s+tiras?\b`, String.raw`\b(d|n|pel)?as?\s+tiras?\b`, String.raw`\btirinhas?\b`, String.raw`\bcharges?\b`, String.raw`\bcartuns?\b`, String.raw`\bquadrinhos?\b`,
   String.raw`\b(primeiro|segundo|terceiro|quarto|último|penúltimo|\d+\s*[ºo°])\s+quadr(o|inho)`,
+  // "Na fala do segundo mosquito", "a fala da mulher": a fala vem da tira ou do texto que não veio.
+  String.raw`\bfalas?\s+d[oa]s?\s+(?!texto\b)[a-zà-ú]+`,
   String.raw`\b(d|n|pel)?[oa]s?\s+(poema|crônica|anúncio|propaganda|cartaz|infográfico|editorial|reportagem|notícia|entrevista|pesquisa|gráfico|fábula)\b`,
   String.raw`\b(dados|informações|resultados)\s+(apresentad|divulgad|mostrad)`,
 ].join('|'), 'i');
@@ -80,9 +82,45 @@ const textOf = (html: string) => html.replace(/<br\s*\/?>/gi, '\n').replace(/<\/
   .replace(/[ \t]+/g, ' ').trim();
 // Questão já no formato público que cita um texto que não veio (sem texto associado nem anexo, que pode ser a tirinha).
 // Vale para todas as fontes: a Quest às vezes manda `textos_associados` vazio.
-export const lacksText = (p: { enunciado: string; textos?: string[]; anexos?: string[]; materia?: string; alternativas?: { texto: string }[] }) =>
-  !(p.textos ?? []).some((t) => !onlyCredit(t)) && !p.anexos?.length
-  && (citesMissingText(textOf(p.enunciado ?? ''), p.materia ?? '') || altsCiteText(p.alternativas ?? [], p.materia ?? ''));
+export const lacksText = (p: { enunciado: string; textos?: string[]; anexos?: string[]; materia?: string; alternativas?: { texto: string; imagens?: string[] }[] }) =>
+  lacksVisual(p) || (!(p.textos ?? []).some((t) => !onlyCredit(t)) && !p.anexos?.length
+  && (citesMissingText(textOf(p.enunciado ?? ''), p.materia ?? '') || altsCiteText(p.alternativas ?? [], p.materia ?? '')));
+
+// Questão que depende de imagem (charge, tira, "elementos não verbais", "a figura abaixo") e a imagem não veio: sem anexo,
+// sem <img> e sem transcrição dela. Com texto-base presente também: "a charge e o texto" com só a notícia, ou "leia a tira"
+// com o texto de outra questão. A transcrição da IA descreve a imagem entre colchetes ("[Tirinha… Quadro 1]") ou fala dela
+// ("Tirinha da Mafalda: Susanita…"); o crédito entre parênteses ("(Tiras de Armandinho)") não conta.
+// Tira e charge com artigo ou demonstrativo: "ele tira" (verbo) e "B- Charge" (gênero numa lista) não são a imagem; nem
+// "história em quadrinhos" (gênero). "Não verbal" só no comando que manda considerar os elementos não verbais: "comunicação
+// não verbal" e "signos verbais e não verbais nesse tipo de texto" falam do assunto, não de uma imagem.
+const VISUAL_READING = new RegExp([
+  String.raw`(?:^|[\s(])(?:a|à|na|da|pela|nessa|dessa|nesta|desta|essa|esta|última|primeira|segunda)\s+(?:tiras?|tirinhas?|charges?|cartum)\b`,
+  String.raw`\btirinhas?\b`, String.raw`(?<!\bem\s)\bquadrinhos?\b`, String.raw`\bquadro\s+da\s+tira\b`,
+  String.raw`\b(consideran\w*|com base n\w*|a partir d\w*|observando|analisando)(-se)?\s+(n?[oa]s?\s+)?(elementos|linguage(m|ns)|recursos|aspectos)\b[^.?]{0,30}n[ãa]o[- ]verba`,
+].join('|'), 'i');
+// Fala da tira citada inteira no enunciado (entre aspas, depois de travessão ou marcador): dá para responder sem a imagem.
+// Palavra solta entre aspas ("os termos “metamorfose” e “decepção”") não basta.
+const QUOTED = /[“"«][^”"»]{25,}[”"»]|(?:^|\s)[–•-]\s[^–•\n]{25,}/;
+const VISUAL_ANY = new RegExp([
+  // "obra acima citada" é o livro; "fotografia apresentada" e "imagem apresentada nos monitores" não apontam figura.
+  String.raw`\b(imagem|figura|fotografia|foto|ilustração|gravura|pintura|obra|mapa)\s+(abaixo|acima|a seguir|seguinte)(?!\s+(citad|mencionad|referid))`,
+  String.raw`\b(observe|considere|analise|veja)\s+(a|o)\s+(imagem|figura|fotografia|foto|ilustração|gravura|pintura|obra|mapa)\b(?!\s+de\s+linguagem)`,
+  String.raw`\b(conforme|segundo|de acordo com|com base n)\s*(a|o)\s+(imagem|figura|ilustração)\b(?!\s+de\s+linguagem)`,
+  String.raw`\btexto\s+e\s+(a|n?a)\s+(imagem|figura|foto|fotografia|ilustração)\b`,
+].join('|'), 'i');
+const DESCRIBES = /\[|\b(tirinha|tiras?|charges?|cartuns?|quadros?|quadrinhos?|imagem|ilustra|figura|bal[ãa]o|desenho|foto|cena|personage(m|ns))\b/i;
+export const lacksVisual = (p: { enunciado: string; textos?: string[]; anexos?: string[]; materia?: string; alternativas?: { texto: string; imagens?: string[] }[] }) => {
+  if (p.anexos?.length || (p.alternativas ?? []).some((a) => a.imagens?.length)) return false;
+  const all = [p.enunciado ?? '', ...(p.textos ?? []), ...(p.alternativas ?? []).map((a) => a.texto ?? '')];
+  if (all.some((h) => /<img\b/i.test(h))) return false;
+  const e = textOf(p.enunciado ?? '');
+  const reading = READING.test(p.materia ?? '') && VISUAL_READING.test(e) && !(QUOTED.test(e) && !WHOLE.test(e));
+  if (!reading && !VISUAL_ANY.test(e)) return false;
+  // Descrição no enunciado (colchetes), figura transcrita como tabela ou bloco de código (planilha, saída de comando), ou
+  // num texto-base, fora dos parênteses do crédito.
+  if (/\[|\|\s*:?-{3}|```|(\|[^|\n]*){4}/.test(p.enunciado ?? '')) return false;
+  return !(p.textos ?? []).some((t) => DESCRIBES.test(textOf(t).replace(/\([^)]*\)/g, ' ')));
+};
 
 // Alternativas que localizam trechos no texto ("... (6º parágrafo)", "(l. 12)"): o enunciado pode nem falar do texto.
 const LOCATES = /\(\s*(\d+\s*[ºo°]|primeiro|segundo|terceiro|quarto|quinto|último|penúltimo)\s+parágrafo\s*\)|\(\s*(l|ls|linhas?)\.?\s*\d/i;

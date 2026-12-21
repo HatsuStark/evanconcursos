@@ -82,7 +82,8 @@ try {
 const group = new Map<string, string>(), keyOf = new Map<OwnRow, string>();
 const find = (k: string): string => { const p = group.get(k) ?? k; if (p === k) return k; const root = find(p); group.set(k, root); return root; };
 for (const r of rows) {
-  const body = `${plain(r.payload.enunciado)}|${r.payload.alternativas.map((a) => plain(a.texto)).join('|')}`;
+  // Alternativas em ordem alfabética: cada cargo pode ter uma versão do caderno com as alternativas embaralhadas.
+  const body = `${plain(r.payload.enunciado)}|${r.payload.alternativas.map((a) => plain(a.texto)).sort().join('|')}`;
   const k1 = sha1(`${body}|${plain(r.payload.textos[0] ?? '').slice(0, 300)}`);
   const k2 = sha1(`${plain(`${r.payload.prova.banca}|${r.payload.prova.orgao}|${r.payload.prova.ano}`)}|${body}`);
   const a = find(k1), b = find(k2);

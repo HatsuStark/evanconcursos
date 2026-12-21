@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { citesMissingText, lacksMark, lacksText, ownHtml, ownQid, ownRows, type OwnExam } from './own.ts';
+import { citesMissingText, lacksMark, lacksText, lacksVisual, ownHtml, ownQid, ownRows, type OwnExam } from './own.ts';
 
 const q = (over: Partial<OwnExam['questoes'][number]> = {}): OwnExam['questoes'][number] => ({
   numero: 1, enunciado: 'Qual é a **capital**?', alternativas: [{ letra: 'A', texto: 'X' }, { letra: 'B', texto: 'Y' }], gabarito: 'B',
@@ -189,5 +189,45 @@ describe('alternativas que localizam trechos do texto', () => {
     expect(lacksText({ ...base, textos: ['<p>Era aquele homem de barbas longas e brancas que tocava o sino da torre.</p>'], enunciado: 'Há sentido figurado em:', alternativas: alts('... homem de barbas... (2º parágrafo)') })).toBe(false);
     expect(lacksText({ ...base, materia: 'Direito Constitucional', enunciado: 'Segundo a CF:', alternativas: alts('art. 5º (1º parágrafo)') })).toBe(false);
     expect(lacksText({ ...base, enunciado: 'Assinale a frase com crase correta:', alternativas: alts('Vou à escola.', 'Refiro-me a ela.') })).toBe(false);
+  });
+});
+
+describe('imagem que não veio (lacksVisual)', () => {
+  const base = { materia: 'Interpretação de Texto', textos: [] as string[], anexos: [] as string[] };
+  it('bloqueia charge, tira e elementos não verbais sem imagem nem transcrição', () => {
+    expect(lacksVisual({ ...base, enunciado: '<p>Considerando-se os elementos verbais e não verbais, conclui-se, corretamente, que a fala da mulher deve ser entendida como uma</p>' })).toBe(true);
+    expect(lacksVisual({ ...base, enunciado: '<p>A informação comum à charge e ao texto diz respeito</p>', textos: ['<p>Pesquisadores da UFRJ anunciaram a descoberta do vírus mayaro, no Estado do Rio.</p>'] })).toBe(true);
+    expect(lacksVisual({ ...base, enunciado: '<p>Leia a tira. (Fernando Gonsales) Na tira, os termos “metamorfose” e “decepção” significam</p>', textos: ['<p>As tecnologias de segurança digital por meio de biometria estão evoluindo.</p>'] })).toBe(true);
+    expect(lacksVisual({ ...base, materia: 'Matemática', enunciado: '<p>Considere um cilindro de 12 metros, conforme a imagem abaixo.</p>' })).toBe(true);
+    expect(lacksText({ ...base, enunciado: '<p>A informação comum à charge e ao texto diz respeito</p>', textos: ['<p>Notícia longa sobre o vírus.</p>'] })).toBe(true);
+  });
+  it('libera com anexo, <img>, transcrição da imagem, tabela ou fala citada', () => {
+    const e = '<p>A informação comum à charge e ao texto diz respeito</p>';
+    expect(lacksVisual({ ...base, enunciado: e, anexos: ['https://x/charge.png'] })).toBe(false);
+    expect(lacksVisual({ ...base, enunciado: `${e}<img src="x">` })).toBe(false);
+    expect(lacksVisual({ ...base, enunciado: e, textos: ['<p>[Charge: um mosquito diz ao outro...]</p>'] })).toBe(false);
+    expect(lacksVisual({ ...base, enunciado: e, textos: ['<p>Tirinha da Mafalda: Susanita pergunta.</p>'] })).toBe(false);
+    expect(lacksVisual({ ...base, materia: 'Informática', enunciado: '<p>Observe a planilha na figura a seguir.</p><p>| | A | B |<br>|---|---|---|</p>' })).toBe(false);
+    expect(lacksVisual({ ...base, materia: 'Língua Portuguesa', enunciado: '<p>Na frase do primeiro quadrinho “Eu sou viciado em internet. O que o senhor me recomenda?”, passando-se as formas verbais</p>' })).toBe(false);
+  });
+  it('não confunde com o assunto: gênero, verbo, figura de linguagem, obra citada', () => {
+    const lp = { ...base, materia: 'Língua Portuguesa' };
+    expect(lacksVisual({ ...lp, enunciado: '<p>Narração: contar uma história, uma piada, uma história em quadrinhos.</p>' })).toBe(false);
+    expect(lacksVisual({ ...lp, enunciado: '<p>Para a autora, a habilidade de comunicação não verbal advém de um período anterior.</p>', textos: ['<p>texto</p>'] })).toBe(false);
+    expect(lacksVisual({ ...lp, enunciado: '<p>Correlacione as colunas de acordo com a figura de linguagem predominante.</p>' })).toBe(false);
+    expect(lacksVisual({ ...base, materia: 'Direito Constitucional', enunciado: '<p>Para o professor, na obra acima citada, a noção de poder</p>' })).toBe(false);
+    expect(lacksVisual({ ...base, materia: 'Direito Processual Penal', enunciado: '<p>Pedro reconheceu a pessoa da fotografia apresentada.</p>' })).toBe(false);
+  });
+});
+
+describe('fala da tira sem texto', () => {
+  it('"na fala do segundo mosquito" sem texto-base', () => {
+    expect(citesMissingText('Na fala do segundo mosquito, a expressão Pois é indica uma', 'Interpretação de Texto')).toBe(true);
+  });
+});
+
+describe('linguagem verbal e não verbal', () => {
+  it('comando que manda considerar a linguagem não verbal sem imagem', () => {
+    expect(lacksVisual({ enunciado: '<p>Considerando a linguagem verbal e a não verbal, é correto afirmar:</p>', materia: 'Língua Portuguesa', textos: [], anexos: [] })).toBe(true);
   });
 });
