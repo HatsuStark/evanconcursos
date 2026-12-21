@@ -15,7 +15,7 @@ import type { GeminiUsage } from '../../../shared/ai/gemini.ts';
 import { normalizeText } from '../../../shared/ai/notice.ts';
 import { QuestClient, type QuestQuestion } from '../../../shared/qbank/client.ts';
 import { genericSubject } from '../../../shared/qbank/materias.ts';
-import { interleave, mapSubject, MEDIUM_OR_HARD, pickBoard, QMAP_PROMPT_VERSION, recentMinYear, SESSION_DIFFICULTIES } from '../../../shared/qbank/map.ts';
+import { interleave, mapSubject, MEDIUM_OR_HARD, withSubtopics, pickBoard, QMAP_PROMPT_VERSION, recentMinYear, SESSION_DIFFICULTIES } from '../../../shared/qbank/map.ts';
 import { adminClient, CORS, json, logUsage, requireUser } from '../_shared/http.ts';
 import { isDeepTitle } from '../../../shared/domain/priority.ts';
 import { chooseScope, examCoverage, FULL_COVERAGE, studiedCounts, type SimuladoScope } from '../../../shared/domain/simulado-scope.ts';
@@ -148,9 +148,14 @@ Deno.serve(async (req) => {
       const params: Record<string, string> = {};
       for (const k of ['materia', 'banca', 'ano', 'orgao', 'cargo', 'tipo'] as const) if (str(f[k], 200)) params[k] = str(f[k], 200);
       // Vários assuntos valem como OU. A Quest API filtra um assunto por busca: o pedido é dividido entre eles.
-      const assuntos = [...new Set((Array.isArray(f.assuntos) ? f.assuntos as unknown[] : [f.assunto]).map((a) => str(a, 200)).filter(Boolean))].slice(0, MAX_FREE_ASSUNTOS);
+      const chosen = [...new Set((Array.isArray(f.assuntos) ? f.assuntos as unknown[] : [f.assunto]).map((a) => str(a, 200)).filter(Boolean))].slice(0, MAX_FREE_ASSUNTOS);
       if (Number(f.dificuldade) >= 1 && Number(f.dificuldade) <= 5) params.dificuldade = String(Number(f.dificuldade));
       if (!params.materia) return json(400, { error: 'Escolha ao menos a matéria.' });
+      // Subtemas ("Prescrição" → "Prescrição da Pretensão Punitiva"...): todos no banco local, que não gasta créditos; na
+      // Quest API, depois dos escolhidos e até o máximo de sempre. Sem a lista (API fora), só os escolhidos.
+      const allAssuntos = chosen.length ? await mapDeps(admin, quest, usage).assuntosOf(params.materia).catch(() => [] as string[]) : [];
+      const cacheAssuntos = withSubtopics(chosen, allAssuntos, 60);
+      const assuntos = cacheAssuntos.slice(0, Math.max(chosen.length, MAX_FREE_ASSUNTOS));
       const count = Math.max(1, Math.min(20, Number(body.count) || 10));
       const seen = f.onlyNew === false ? new Set<string>() : await seenQids();
       // As que já estão na tela voltam fora; depois, as já compradas que servem ao filtro, sem créditos.
@@ -158,7 +163,7 @@ Deno.serve(async (req) => {
       // fonte: 'propria' = só o banco próprio (apiQuestoes), sem ir à API; 'quest' = só a Quest API; vazio = as duas.
       const fonte = f.fonte === 'propria' || f.fonte === 'quest' ? f.fonte as 'propria' | 'quest' : undefined;
       const cached = await fromCache(admin, {
-        materia: params.materia, assuntos, banca: params.banca, tipo: params.tipo, ano: params.ano, orgao: params.orgao, cargo: params.cargo,
+        materia: params.materia, assuntos: cacheAssuntos, banca: params.banca, tipo: params.tipo, ano: params.ano, orgao: params.orgao, cargo: params.cargo,
         dificuldades: f.dificuldade === MEDIUM_OR_HARD ? SESSION_DIFFICULTIES : params.dificuldade ? [params.dificuldade] : undefined, fonte,
       }, count, (id) => !seen.has(id));
       for (const c of cached) seen.add(c.qid);

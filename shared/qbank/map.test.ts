@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { theoryGoal } from '../domain/scheduler.ts';
-import { assuntoTerms, carreiraPrompt, CARREIRA_MIN, usefulCarreira, dominantFormat, localPlace, materiaQueries, orgaoKeyword, pickBoard, stem, equalIncidence, interleave, inTurn, assuntoPrompt, prefilterAssuntos, mapSession, mapSubject, measureIncidence, newestPage, recentMinYear, usefulNarrowing, planPicks, roleKeyword, searchFilters, type MapDeps } from './map.ts';
+import { assuntoTerms, carreiraPrompt, CARREIRA_MIN, usefulCarreira, dominantFormat, localPlace, materiaQueries, orgaoKeyword, pickBoard, stem, equalIncidence, interleave, inTurn, assuntoPrompt, prefilterAssuntos, mapSession, mapSubject, measureIncidence, newestPage, recentMinYear, usefulNarrowing, planPicks, roleKeyword, searchFilters, withSubtopics, type MapDeps } from './map.ts';
 
 const tally = (picks: string[]) => picks.reduce<Record<string, number>>((m, a) => ({ ...m, [a]: (m[a] ?? 0) + 1 }), {});
 
@@ -456,5 +456,17 @@ describe('carreira do edital', () => {
     const p = carreiraPrompt({ organization: 'TJSP', role: 'Oficial de Justiça', duties: '', level: 'Médio', candidates: ['Tribunais', 'Fiscal'] });
     expect(p).toMatch(/mais específica.*em seguida, a carreira geral/s);
     expect(p).toContain('- Tribunais\n- Fiscal');
+  });
+});
+
+describe('withSubtopics', () => {
+  const all = ['Prescrição', 'Prescrição da Pretensão Punitiva', 'Prescrição da Pena de Multa.', 'Concurso de Crimes e Prescrição', 'Causas interruptivas', 'Penal', 'Pena de Morte'];
+  it('leva os assuntos que contêm o escolhido como palavras inteiras, escolhidos primeiro', () => {
+    expect(withSubtopics(['Prescrição'], all, 60)).toEqual(['Prescrição', 'Prescrição da Pretensão Punitiva', 'Prescrição da Pena de Multa.', 'Concurso de Crimes e Prescrição']);
+    expect(withSubtopics(['Pena'], all, 60)).toEqual(['Pena', 'Prescrição da Pena de Multa.', 'Pena de Morte']);
+  });
+  it('respeita o máximo e ignora nomes curtos demais', () => {
+    expect(withSubtopics(['Prescrição'], all, 2)).toEqual(['Prescrição', 'Prescrição da Pretensão Punitiva']);
+    expect(withSubtopics(['Dos'], ['Dos crimes'], 60)).toEqual(['Dos']);
   });
 });

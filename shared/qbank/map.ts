@@ -315,6 +315,19 @@ export const DEEP_DIFFICULTIES = ['4', '5'];
 // Opção das questões livres que busca essas mesmas dificuldades.
 export const MEDIUM_OR_HARD = 'media-dificil';
 
+// Questões livres: a lista de assuntos da Quest é plana, e "Prescrição" não traz "Prescrição da Pretensão Punitiva" nem
+// "Concurso de Crimes e Prescrição". Cada escolhido leva junto os assuntos da matéria cujo nome contém o dele como palavras
+// inteiras ("Pena" não pega "Penal"). Os escolhidos vêm primeiro; os subtemas depois, até `max` no total.
+export function withSubtopics(chosen: string[], all: string[], max: number): string[] {
+  const out = [...chosen];
+  for (const c of chosen) {
+    const key = ` ${normalizeText(c)} `;
+    if (key.trim().length < 4) continue;
+    for (const a of all) if (out.length < max && !out.includes(a) && ` ${normalizeText(a)} `.includes(key)) out.push(a);
+  }
+  return out;
+}
+
 // Alterna os itens das listas: um de cada, até acabarem.
 export function interleave<T>(lists: T[][]): T[] {
   const out: T[] = [];
