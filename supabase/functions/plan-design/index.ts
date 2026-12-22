@@ -11,6 +11,7 @@ import { GeminiError, generateJson, type GeminiUsage } from '../../../shared/ai/
 import { aiLawRefs, findLawRefs, inRanges, type LawRef, mergeLawRefs, rangesLabel, rangesOrFilter, sessionLawRefs, storedLawRefs } from '../../../shared/legal/refs.ts';
 import { LAWS, lawByKey, type LawEntry } from '../../../shared/legal/registry.ts';
 import { contentNeed, DEEP_PREFIX, lawSessionParts, PRACTICE_PREFIX, type LawSize, mergeShortLawSessions, PLAN_PROMPT_VERSION, PlanInputs, PlanStrategy, repairSessions, sessionsJsonSchema, sessionsPrompt, strategyJsonSchema, strategyPrompt, SubjectSessions } from '../../../shared/ai/plan.ts';
+import { alignRefsToSubject } from '../../../shared/ai/plan-align.ts';
 import { articleGaps, editalArticleGuide, fillArticleGaps, lawCite, requiredLaws, strictLaws, trimToEdital, type LawArticle, type RequiredLaw } from '../../../shared/ai/plan-coverage.ts';
 import { isOpenEnded } from '../../../shared/domain/rounds.ts';
 import { aiFor, defaultModel, keyFor } from '../_shared/ai.ts';
@@ -62,6 +63,25 @@ async function requiredArticles(admin: ReturnType<typeof adminClient>, reqs: Req
     const articles = ((data ?? []) as LawArticle[]).filter((a) => inRanges(req.ranges, a.num, a.suffix));
     if (!req.ranges.length && articles.length > 400) continue;
     out.push({ ...req, articles });
+  }
+  return out;
+}
+
+// Artigos com o cabeçalho (título, capítulo, seção) de cada lei citada nas sessões, para conferir se o nome da sessão
+// bate com o assunto dos artigos. Lei não guardada fica de fora (a conferência a pula).
+async function lawHeadings(admin: ReturnType<typeof adminClient>, keys: string[], own: LawEntry[]) {
+  const out = new Map<string, LawArticle[]>();
+  for (const key of keys.slice(0, 12)) {
+    const law = lawByKey(key, own);
+    const normId = law ? await ensureLaw(admin, law) : null;
+    if (!normId) continue;
+    const list: LawArticle[] = [];
+    for (let from = 0; from < 6000; from += 1000) {
+      const { data } = await admin.from('legal_articles').select('num, suffix, revoked, heading').eq('norm_id', normId).order('ord').range(from, from + 999);
+      list.push(...((data ?? []) as LawArticle[]));
+      if ((data ?? []).length < 1000) break;
+    }
+    out.set(key, list);
   }
   return out;
 }
@@ -172,8 +192,16 @@ Deno.serve(async (req) => {
       // Sessão de lei quase vazia (artigos revogados ou só remissivos) é juntada à vizinha da mesma lei; repairSessions
       // divide a maior para manter as n sessões.
       let sized = await Promise.all(r.data.sessions.map((x) => sessionRefs(admin, x, topics, subject.name, own)));
+      // Nome e artigos que não batem (a IA cita os números de memória): na lei que o edital enumera, a sessão ganha o nome
+      // oficial dos artigos; nas demais, a faixa vai para o capítulo que tem o nome da sessão.
+      const strict = strictLaws(topics, subject.name, own);
+      const headings = await lawHeadings(admin, [...new Set(sized.flatMap((z) => z.refs.map((x) => x.law)))], own);
+      const aligned = alignRefsToSubject(r.data.sessions.map((x, i) => ({ ...x, refs: sized[i]!.refs })), (k) => headings.get(k), cite, strict);
+      for (const i of new Set(aligned.fixes.filter((f) => f.kind === 'move').map((f) => f.index))) {
+        sized[i] = { refs: aligned.sessions[i]!.refs ?? [], size: await lawSize(admin, aligned.sessions[i]!.refs ?? [], own) };
+      }
       // Artigos que o edital não cita, nas leis que ele só cita por artigo, saem; sessão que fica sem nada sai junto.
-      const trimmed = trimToEdital(r.data.sessions.map((x, i) => ({ ...x, refs: sized[i]!.refs })), required, strictLaws(topics, subject.name, own), cite);
+      const trimmed = trimToEdital(aligned.sessions, required, strict, cite);
       for (const i of new Set(trimmed.fixes.map((f) => f.index))) {
         if (!trimmed.removed.includes(i)) sized[i] = { refs: trimmed.sessions[i]!.refs ?? [], size: await lawSize(admin, trimmed.sessions[i]!.refs ?? [], own) };
       }
@@ -197,6 +225,7 @@ Deno.serve(async (req) => {
       fixes.unshift(...short.merged.map((m) => `lei curta: ${m}`));
       fixes.unshift(...filled.fixes.map((f) => `artigos do edital: ${lawCite(f.law, own)}, ${rangesLabel(f)} em "${f.before}"`));
       fixes.unshift(...trimmed.fixes.map((f) => (f.after ? `fora do edital: "${f.before}" virou "${f.after}"` : `fora do edital: "${f.before}" removida`)));
+      fixes.unshift(...aligned.fixes.map((f) => `assunto dos artigos: "${f.before}" virou "${f.after}"`));
       await logUsage(admin, { ownerId: auth.user.id, operation, model: used, promptVersion: PLAN_PROMPT_VERSION, usage, latencyMs, status: 'ok' });
       return json(200, { sessions, fixes });
     }

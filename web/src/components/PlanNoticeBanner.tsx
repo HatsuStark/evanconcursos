@@ -5,7 +5,8 @@ import { applySplit, previewSplit, type SplitPreview } from '../lib/plans.ts';
 import { supabase } from '../lib/supabase.ts';
 import { fmtDate } from './ui.tsx';
 
-interface NoticeItem { subject: string; session: string; sessionId?: string; date: string | null; added: string }
+// added: artigos que entraram na sessão. text: outra mudança, já escrita (ex.: sessão que ganhou o nome oficial dos artigos).
+interface NoticeItem { subject: string; session: string; sessionId?: string; date: string | null; added?: string; text?: string }
 interface PlanNotice { id: string; title: string; items: NoticeItem[]; created_at: string }
 
 // Mudança no cronograma feita pelo app (ex.: artigos do edital que tinham ficado fora e foram incluídos): mostra onde
@@ -30,6 +31,8 @@ function NoticeCard({ n, planId, noticeId }: { n: PlanNotice; planId: string; no
   const [error, setError] = useState('');
   const [preview, setPreview] = useState<SplitPreview[] | null>(null);
   const splits = preview?.filter((p) => p.parts.length > 1) ?? [];
+  // Só artigos acrescentados podem deixar a sessão maior que um dia.
+  const grew = n.items.some((it) => it.added);
 
   async function run(label: string, fn: () => Promise<unknown>) {
     setBusy(label); setError('');
@@ -52,7 +55,7 @@ function NoticeCard({ n, planId, noticeId }: { n: PlanNotice; planId: string; no
         <strong>{n.title}</strong>
         <ul className="muted small">
           {n.items.map((it, i) => (
-            <li key={i}><b>{it.subject}</b>{it.date ? `, ${fmtDate(it.date)}` : ''}: “{it.session}” agora inclui {it.added}.</li>
+            <li key={i}><b>{it.subject}</b>{it.date ? `, ${fmtDate(it.date)}` : ''}: {it.text ?? <>“{it.session}” agora inclui {it.added}.</>}</li>
           ))}
         </ul>
         {preview && (splits.length ? (
@@ -71,7 +74,7 @@ function NoticeCard({ n, planId, noticeId }: { n: PlanNotice; planId: string; no
         {error && <p className="error small" style={{ margin: 0 }}>{error}</p>}
       </div>
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-        {!preview && <button className="btn sm" disabled={!!busy} onClick={loadPreview}>{busy === 'preview' ? <><span className="spinner" /> Calculando…</> : 'Reorganizar os dias'}</button>}
+        {!preview && grew && <button className="btn sm" disabled={!!busy} onClick={loadPreview}>{busy === 'preview' ? <><span className="spinner" /> Calculando…</> : 'Reorganizar os dias'}</button>}
         {!!splits.length && <button className="btn sm" disabled={!!busy} onClick={apply}>{busy === 'apply' ? <><span className="spinner" /> Reorganizando…</> : 'Confirmar'}</button>}
         <button className="btn ghost sm" disabled={!!busy} onClick={dismiss}>{preview && splits.length ? 'Manter como está' : 'Entendi'}</button>
       </div>
