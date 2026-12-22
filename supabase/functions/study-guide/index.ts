@@ -495,17 +495,27 @@ Deno.serve(async (req) => {
     const { data: task } = await auth.client.from('tasks').select('subject_id, session_id').eq('id', String(body.taskId ?? '')).maybeSingle();
     const ctx = task && await resolve(auth.client, admin, auth.user.id, task, depth);
     if (!ctx) return json(400, { error: 'A apostila é gerada para tarefas de teoria (com sessão de conteúdo).' });
-    const guide = await findGuide(admin, ctx);
+    let guide = await findGuide(admin, ctx);
     // Revisões gravadas antes dos tetos também saem curtas.
     // Apostila só com o texto: a prática ainda está sendo escrita (`parcial`); geração parada não deixa a tela esperando.
-    if (guide?.content?.parcial && !isRunning(await lastJob(admin, ctx.key))) guide.content = { ...guide.content, parcial: undefined };
+    // Parada antes de escrever o texto (seção vazia ou ainda pendente; a função é encerrada aos 150 s sem passar pelo
+    // catch): a casca sai e a apostila é gerada de novo. Antes ela era servida como pronta e a tela ficava em "Escrevendo
+    // esta seção…" para sempre.
+    let broken = false;
+    if (guide?.content?.parcial && !isRunning(await lastJob(admin, ctx.key))) {
+      const c = guide.content as { pendentes?: number[]; secoes?: { texto?: string }[] };
+      if (c.pendentes?.length || !c.secoes?.length || c.secoes.some((s) => !s.texto?.trim())) {
+        await admin.from('study_guides').delete().eq('id', guide.id).eq('content->>parcial', 'true');
+        guide = null; broken = true;
+      } else guide.content = { ...guide.content, parcial: undefined };
+    }
     if (guide) {
       // Apostila pronta sem os artigos relacionados (as antigas também): faz agora, e a tela espera por eles.
       const pending = wantsRelated(depth) && !guide.content?.parcial && relatedPending(guide.related);
       if (pending) EdgeRuntime.waitUntil(ensureRelated(admin, auth.user.id, ctx, guide.cache_key).catch((e) => console.error('related:', e)));
       return json(200, { guide: depth === 'revisao' ? { ...guide, content: trimReview(guide.content) } : guide, relatedPending: pending });
     }
-    if (body.poll) {
+    if (body.poll && !broken) {
       const job = await lastJob(admin, ctx.key);
       if (!isRunning(job) && job?.status !== 'succeeded') return json(502, { error: 'Não foi possível gerar a apostila agora.' });
       return json(202, { pending: true });
