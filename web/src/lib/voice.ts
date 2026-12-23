@@ -28,7 +28,9 @@ const isCadu = (choice: string) => localVoiceSupported() && (!choice || choice =
 
 const VOICE_START = 'app-voice-start';
 
-export function useGuideVoice(sections: SpeechSection[]) {
+// loader (aula falada): devolve os trechos que substituem os de uma seção, ou null para ficar com os dela. A seção só
+// começa depois da resposta; a seguinte é pedida enquanto esta toca.
+export function useGuideVoice(sections: SpeechSection[], loader?: (index: number) => Promise<string[] | null>) {
   const id = useId();
   const [status, setStatus] = useState<'idle' | 'playing' | 'paused'>('idle');
   const [loading, setLoading] = useState(false);
@@ -42,6 +44,30 @@ export function useGuideVoice(sections: SpeechSection[]) {
   const cadu = isCadu(choice);
   const browserVoice = voices.find((v) => v.voiceURI === choice) ?? voices.find((v) => /^pt[-_]BR/i.test(v.lang)) ?? voices[0];
   const parts = useMemo(() => sections.map(speechParts), [sections]);
+  const loaderRef = useRef(loader);
+  loaderRef.current = loader;
+  // Trechos trazidos pelo loader e seções já resolvidas (com ou sem troca); zerados quando a apostila muda.
+  const swapped = useRef(new Map<number, { chunks: string[]; parts: string[] }>());
+  const settled = useRef(new Map<number, Promise<void>>());
+  const resolved = useRef(new Set<number>());
+  const forSections = useRef(sections);
+  if (forSections.current !== sections) { forSections.current = sections; swapped.current = new Map(); settled.current = new Map(); resolved.current = new Set(); }
+  const chunksOf = (i: number) => swapped.current.get(i)?.chunks ?? sections[i]!.chunks;
+  const partsOf = (i: number) => swapped.current.get(i)?.parts ?? parts[i]!;
+  const waiting = (i: number) => !!loaderRef.current && i < sections.length && !resolved.current.has(i);
+  const ensure = useCallback((i: number): Promise<void> => {
+    const load = loaderRef.current;
+    if (!load || i < 0 || i >= sections.length) return Promise.resolve();
+    let p = settled.current.get(i);
+    if (!p) {
+      const swaps = swapped.current, done = resolved.current;
+      p = load(i).then((chunks) => { if (chunks?.length) swaps.set(i, { chunks, parts: speechParts({ key: '', title: '', chunks }) }); })
+        .catch(() => { /* fica a leitura da própria seção */ })
+        .finally(() => { done.add(i); });
+      settled.current.set(i, p);
+    }
+    return p;
+  }, [sections]);
   const pos = useRef({ section: 0, chunk: 0 });
   // Cada início ganha um número: eventos de uma fala cancelada são ignorados.
   const run = useRef(0);
@@ -93,8 +119,11 @@ export function useGuideVoice(sections: SpeechSection[]) {
   const playBrowser = useCallback((mine: number) => {
     const next = () => {
       if (mine !== run.current) return;
-      if (!nextSection((i) => sections[i]!.chunks.length)) { stop(); return; }
-      const text = sections[pos.current.section]!.chunks[pos.current.chunk]!;
+      if (!nextSection((i) => (waiting(i) ? Math.max(1, chunksOf(i).length) : chunksOf(i).length))) { stop(); return; }
+      const sec = pos.current.section;
+      if (waiting(sec)) { setLoading(true); void ensure(sec).then(() => { if (mine === run.current) { setLoading(false); next(); } }); return; }
+      void ensure(sec + 1);
+      const text = chunksOf(sec)[pos.current.chunk]!;
       // Pausa para o aluno pensar antes da resposta.
       if (text === PAUSE) { setTimeout(() => { if (mine === run.current) { pos.current.chunk++; next(); } }, PAUSE_MS); return; }
       const u = new SpeechSynthesisUtterance(text);
@@ -110,22 +139,30 @@ export function useGuideVoice(sections: SpeechSection[]) {
     };
     // Falar logo depois de cancelar faz alguns navegadores ignorarem a fala.
     setTimeout(next, 60);
-  }, [sections, nextSection, stop, fail]);
+  }, [sections, nextSection, stop, fail, ensure]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const playCadu = useCallback(async (mine: number) => {
     const el = (audio.current ??= new Audio());
-    const urlOf = (s: number, p: number) => localPartUrl(parts[s]![p]!, (f) => setDownload(f < 1 ? f : null));
-    // Próximo trecho falado depois de (s, p), pulando as pausas.
+    const urlOf = (s: number, p: number) => localPartUrl(partsOf(s)[p]!, (f) => setDownload(f < 1 ? f : null));
+    // Próximo trecho falado depois de (s, p), pulando as pausas; seção ainda sem a aula não é adiantada.
     const prefetch = (s: number, p: number) => {
-      for (let i = s, j = p + 1; i < parts.length; i++, j = 0) {
-        for (; j < parts[i]!.length; j++) if (parts[i]![j] !== PAUSE) { urlOf(i, j).catch(() => {}); return; }
+      for (let i = s, j = p + 1; i < sections.length; i++, j = 0) {
+        if (i > s && waiting(i)) return;
+        for (; j < partsOf(i).length; j++) if (partsOf(i)[j] !== PAUSE) { urlOf(i, j).catch(() => {}); return; }
       }
     };
     while (mine === run.current) {
-      if (!nextSection((i) => parts[i]!.length)) { stop(); return; }
+      if (!nextSection((i) => (waiting(i) ? Math.max(1, partsOf(i).length) : partsOf(i).length))) { stop(); return; }
       const { section: s, chunk: p } = pos.current;
+      if (waiting(s)) {
+        setLoading(true);
+        await ensure(s);
+        if (mine !== run.current) return;
+        continue;
+      }
+      void ensure(s + 1);
       // Pausa para o aluno pensar antes da resposta; o trecho seguinte já vai sendo gerado.
-      if (parts[s]![p] === PAUSE) {
+      if (partsOf(s)[p] === PAUSE) {
         setLoading(false);
         prefetch(s, p);
         await new Promise((r) => setTimeout(r, PAUSE_MS));
@@ -162,7 +199,7 @@ export function useGuideVoice(sections: SpeechSection[]) {
       loaded.current = '';
       pos.current.chunk++;
     }
-  }, [sections.length, parts, nextSection, stop, fail, unload]);
+  }, [sections.length, parts, nextSection, stop, fail, unload, ensure]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const play = useCallback(() => {
     halt();
@@ -170,6 +207,8 @@ export function useGuideVoice(sections: SpeechSection[]) {
     window.dispatchEvent(new CustomEvent(VOICE_START, { detail: id }));
     const mine = run.current;
     setError(''); setStatus('playing');
+    // Aula falada: a seção atual e a seguinte são pedidas juntas, para a segunda já estar pronta quando a primeira acabar.
+    void ensure(pos.current.section); void ensure(pos.current.section + 1);
     if (prefs.current.cadu) {
       // Libera o <audio> no próprio toque (Safari do iPhone): o primeiro trecho da Cadu só fica pronto segundos depois,
       // e um play() fora do toque seria bloqueado.
@@ -179,7 +218,7 @@ export function useGuideVoice(sections: SpeechSection[]) {
     }
     else if (voiceSupported()) playBrowser(mine);
     else fail('Este navegador não tem voz disponível.');
-  }, [halt, playCadu, playBrowser, fail]);
+  }, [halt, playCadu, playBrowser, fail, ensure]);
 
   // Na voz do navegador, pausar é cancelar e lembrar o trecho: pause() nativo falha no Android e trava em pausas longas.
   const pause = useCallback(() => { halt(); setLoading(false); setStatus('paused'); }, [halt]);

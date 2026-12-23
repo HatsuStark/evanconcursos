@@ -9,6 +9,8 @@ import type { Ficha as FichaData } from '../../../shared/ai/guide.ts';
 import { ReviewCards } from './ReviewCards.tsx';
 import { allReviewCards } from '../../../shared/domain/review-cards.ts';
 import { guideSpeech } from '../../../shared/ai/speech.ts';
+import { lessonSpeech } from '../../../shared/ai/lesson.ts';
+import { lessonPart } from '../lib/lesson.ts';
 import { planNotes, stillUnverified, type Notes, type RelatedArticle } from '../../../shared/ai/related.ts';
 import { supabase } from '../lib/supabase.ts';
 import { useGuideVoice } from '../lib/voice.ts';
@@ -165,8 +167,12 @@ export function GuidePanel({ taskId, hasSession, initialDepth = 'completa', onGo
   // trechos de obras abertas ("Guia do Writer 7.1, p. 45").
   const src = guide?.sources ?? [], isJuris = (s: string) => /^(Súmula|Tema|IAC)\b/.test(s);
   const arts = src.filter((s) => /, art\. /.test(s)), juris = src.filter(isJuris), openSrc = src.filter((s) => !/, art\. /.test(s) && !isJuris(s));
-  const speech = useMemo(() => (g ? guideSpeech(g) : []), [g]);
-  const voice = useGuideVoice(speech);
+  // Apostila com seções: o Ouvir é uma aula falada (roteiro da IA por parte); sem elas (revisão curta), a leitura por regras.
+  const guideId = guide?.id;
+  const lesson = useMemo(() => (g && guideId && !g.parcial ? lessonSpeech(g) : null), [g, guideId]);
+  const speech = useMemo(() => lesson ?? (g ? guideSpeech(g) : []), [lesson, g]);
+  const loadLesson = useMemo(() => (lesson && guideId ? (i: number) => lessonPart(guideId, lesson[i]!.key) : undefined), [lesson, guideId]);
+  const voice = useGuideVoice(speech, loadLesson);
   // O bloco lido fica destacado e visível.
   const article = useRef<HTMLElement>(null);
   useEffect(() => {
