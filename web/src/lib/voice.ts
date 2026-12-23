@@ -1,6 +1,6 @@
 // Leitor por voz da apostila: voz Cadu (Piper, gerada no aparelho) ou voz do navegador. Ambas sem custo por uso.
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { speechParts, type SpeechSection } from '../../../shared/ai/speech.ts';
+import { PAUSE, PAUSE_MS, speechParts, type SpeechSection } from '../../../shared/ai/speech.ts';
 import { clearLocalAudio, localPartUrl, localVoiceSupported } from './piper.ts';
 
 export const voiceSupported = () => typeof window !== 'undefined' && 'speechSynthesis' in window && 'SpeechSynthesisUtterance' in window;
@@ -94,7 +94,10 @@ export function useGuideVoice(sections: SpeechSection[]) {
     const next = () => {
       if (mine !== run.current) return;
       if (!nextSection((i) => sections[i]!.chunks.length)) { stop(); return; }
-      const u = new SpeechSynthesisUtterance(sections[pos.current.section]!.chunks[pos.current.chunk]!);
+      const text = sections[pos.current.section]!.chunks[pos.current.chunk]!;
+      // Pausa para o aluno pensar antes da resposta.
+      if (text === PAUSE) { setTimeout(() => { if (mine === run.current) { pos.current.chunk++; next(); } }, PAUSE_MS); return; }
+      const u = new SpeechSynthesisUtterance(text);
       u.lang = 'pt-BR'; u.rate = prefs.current.rate;
       if (prefs.current.browserVoice) u.voice = prefs.current.browserVoice;
       u.onend = () => { if (mine === run.current) { pos.current.chunk++; next(); } };
@@ -112,9 +115,24 @@ export function useGuideVoice(sections: SpeechSection[]) {
   const playCadu = useCallback(async (mine: number) => {
     const el = (audio.current ??= new Audio());
     const urlOf = (s: number, p: number) => localPartUrl(parts[s]![p]!, (f) => setDownload(f < 1 ? f : null));
+    // Próximo trecho falado depois de (s, p), pulando as pausas.
+    const prefetch = (s: number, p: number) => {
+      for (let i = s, j = p + 1; i < parts.length; i++, j = 0) {
+        for (; j < parts[i]!.length; j++) if (parts[i]![j] !== PAUSE) { urlOf(i, j).catch(() => {}); return; }
+      }
+    };
     while (mine === run.current) {
       if (!nextSection((i) => parts[i]!.length)) { stop(); return; }
       const { section: s, chunk: p } = pos.current;
+      // Pausa para o aluno pensar antes da resposta; o trecho seguinte já vai sendo gerado.
+      if (parts[s]![p] === PAUSE) {
+        setLoading(false);
+        prefetch(s, p);
+        await new Promise((r) => setTimeout(r, PAUSE_MS));
+        if (mine !== run.current) return;
+        pos.current.chunk++;
+        continue;
+      }
       const here = `${s}|${p}`;
       if (loaded.current !== here) {
         setLoading(true);
@@ -131,8 +149,7 @@ export function useGuideVoice(sections: SpeechSection[]) {
       if (mine !== run.current) return;
       setLoading(false); setDownload(null);
       // Adianta o próximo trecho para não haver pausa entre eles; a falha aparece só se ele for mesmo tocado.
-      if (p + 1 < parts[s]!.length) urlOf(s, p + 1).catch(() => {});
-      else if (s + 1 < sections.length) urlOf(s + 1, 0).catch(() => {});
+      prefetch(s, p);
       const finished = await new Promise<boolean>((resolve) => {
         const done = (ok: boolean) => { el.onended = null; el.onerror = null; el.onpause = null; resolve(ok); };
         el.onended = () => done(true);

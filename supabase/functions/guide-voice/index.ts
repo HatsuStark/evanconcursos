@@ -3,7 +3,7 @@
 // navegador. Cada texto e voz é gerado uma vez e reaproveitado. O acesso segue ALLOWED_EMAILS, como o resto da IA;
 // quando houver planos, é aqui que entra a regra do plano que dá direito às vozes.
 import { GeminiError, type GeminiUsage } from '../../../shared/ai/gemini.ts';
-import { aiVoiceById, guideSpeech, speechParts, TTS_PROMPT_VERSION } from '../../../shared/ai/speech.ts';
+import { aiVoiceById, guideSpeech, PAUSE, speechParts, TTS_PROMPT_VERSION } from '../../../shared/ai/speech.ts';
 import { generateSpeech, wavToMp3 } from '../../../shared/ai/tts.ts';
 import { adminClient, CORS, json, logUsage, requireUser } from '../_shared/http.ts';
 
@@ -32,7 +32,7 @@ Deno.serve(async (req) => {
     if (!guide) return json(404, { error: 'Apostila não encontrada.' });
     const section = guideSpeech(guide.content).find((s) => s.key === String(body.section ?? ''));
     const text = section && speechParts(section)[Number(body.part)];
-    if (!text) return json(404, { error: 'Trecho não encontrado.' });
+    if (!text || text === PAUSE) return json(404, { error: 'Trecho não encontrado.' });
 
     const key = await sha256Hex([model, TTS_PROMPT_VERSION, voice.voice, voice.style, text].join('\n'));
     const link = async (path: string) => {
