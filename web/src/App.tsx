@@ -22,6 +22,7 @@ const ReadingPage = page(() => import('./pages/Reading.tsx'), 'ReadingPage');
 const ReviewPage = page(() => import('./pages/Review.tsx'), 'ReviewPage');
 const ReviewsPage = page(() => import('./pages/Reviews.tsx'), 'ReviewsPage');
 const ReviewSessionPage = page(() => import('./pages/ReviewSession.tsx'), 'ReviewSessionPage');
+const MissedCardsPage = page(() => import('./pages/MissedCards.tsx'), 'MissedCardsPage');
 const AudioLibraryPage = page(() => import('./pages/AudioLibrary.tsx'), 'AudioLibraryPage');
 const SchedulePage = page(() => import('./pages/Schedule.tsx'), 'SchedulePage');
 const StudyPage = page(() => import('./pages/Study.tsx'), 'StudyPage');
@@ -51,6 +52,7 @@ export function App() {
         <Route path="/edital" element={<VerticalizedPage />} />
         <Route path="/revisoes" element={<ReviewsPage />} />
         <Route path="/revisoes/sessao" element={<ReviewSessionPage />} />
+        <Route path="/revisoes/erradas" element={<MissedCardsPage />} />
         <Route path="/audios" element={<AudioLibraryPage />} />
         <Route path="/aprender/revisao" element={<Navigate to="/revisoes" replace />} />
         <Route path="/estudo/:taskId" element={<StudyPage />} />

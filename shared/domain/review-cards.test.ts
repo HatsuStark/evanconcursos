@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CLOZE_BLANK, MAX_CARDS, allReviewCards, cardWords, clozeOf, sameCard, asksRecall, buildReviewDeck, emptyMemory, rememberAnswers, suggestVerdict, type ReviewSheet } from './review-cards.ts';
+import { CLOZE_BLANK, MAX_CARDS, allReviewCards, cardWords, clozeOf, sameCard, trapAsTrueFalse, asksRecall, buildReviewDeck, emptyMemory, rememberAnswers, suggestVerdict, type ReviewSheet } from './review-cards.ts';
 
 const sheet: ReviewSheet = {
   perguntas: [{ pergunta: 'Pena do peculato?', resposta: 'Reclusão de 2 a 12 anos e multa.' }],
@@ -114,5 +114,25 @@ describe('review cards', () => {
   it('cartões parecidos: 60% das palavras do menor', () => {
     expect(sameCard(cardWords({ front: 'Qual ato investe o cidadão em cargo público?' }), cardWords({ front: 'Posse é o ato que investe o cidadão em cargo público' }))).toBe(true);
     expect(sameCard(cardWords({ front: 'Prazo para tomar posse' }), cardWords({ front: 'Requisitos da aposentadoria compulsória por idade' }))).toBe(false);
+  });
+  it('pegadinha entre aspas vira certo ou errado; dica geral continua de leitura', () => {
+    expect(trapAsTrueFalse('"A ação penal é sempre pública": errado, a lei pode declarar a ação privativa do ofendido (CP, art. 100).'))
+      .toEqual({ claim: 'A ação penal é sempre pública', why: 'A lei pode declarar a ação privativa do ofendido (CP, art. 100).' });
+    expect(trapAsTrueFalse('“O perdão pode ser concedido depois do trânsito em julgado.” Errado: não é admissível (CP, art. 106, § 2º).'))
+      .toEqual({ claim: 'O perdão pode ser concedido depois do trânsito em julgado', why: 'Não é admissível (CP, art. 106, § 2º).' });
+    expect(trapAsTrueFalse('Opinião do autor apresentada como fato comprovado no texto')).toBeNull();
+    const all = allReviewCards({ pegadinhas: ['"Ctrl+S serve para negrito": Ctrl+S é salvar; o negrito é Ctrl+B'] });
+    expect(all).toEqual([expect.objectContaining({ type: 'recall', front: 'Julgue: Ctrl+S serve para negrito.', answer: 'Errado', back: '**Errado.** Ctrl+S é salvar; o negrito é Ctrl+B' })]);
+  });
+  it('no baralho, certo ou errado e lacunas antes das perguntas abertas (o não lembrado continua primeiro)', () => {
+    const sheet: ReviewSheet = {
+      perguntas: [{ pergunta: 'Pergunta aberta um?', resposta: 'Resposta.' }, { pergunta: 'Pergunta aberta dois?', resposta: 'Outra.' }],
+      memorizar: ['O prazo é de **15 dias úteis** para recorrer'],
+      pegadinhas: ['"Ação penal é sempre pública": errado, há ação privada'],
+    };
+    const deck = buildReviewDeck(sheet).cards;
+    expect(deck.slice(0, 2).every((c) => !!c.answer || c.type === 'cloze')).toBe(true);
+    const open = deck.find((c) => c.front === 'Pergunta aberta dois?')!;
+    expect(buildReviewDeck(sheet, { known: [], missed: [open.id], seen: [] }).cards[0]!.id).toBe(open.id);
   });
 });

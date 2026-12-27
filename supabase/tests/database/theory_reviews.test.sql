@@ -82,10 +82,14 @@ select is((select stage from public.theory_reviews), 1, 'esqueci volta à etapa 
 update public.tasks set done_at = null where id = 'b5000000-0000-4000-8000-000000000001';
 select is((select count(*) from public.theory_reviews), 1::bigint, 'desfazer não apaga revisão já feita');
 
--- Encerrar
+-- Depois da 3ª revisão o tema continua: 60 dias, depois 120 e 240 (teto), até a prova.
 reset role; update public.theory_reviews set stage = 3, due_on = pg_temp.today(); select pg_temp.as_user('00000000-0000-4000-8000-0000000000ac');
-select is(public.theory_review_answer((select id from public.theory_reviews limit 1), 'lembrei'), null::date, 'lembrei na etapa 3 encerra');
-select is((select status from public.theory_reviews), 'done', 'tema encerrado');
+select is(public.theory_review_answer((select id from public.theory_reviews limit 1), 'lembrei'), pg_temp.today() + 60, 'lembrei na etapa 3: volta em 60 dias');
+select is((select stage || status from public.theory_reviews), '4pending', 'segue na etapa 4');
+select is(array[public.review_interval(4), public.review_interval(5), public.review_interval(6), public.review_interval(9)], array[60, 120, 240, 240], 'intervalos depois de 30 dias');
+
+-- Encerrado (não cabe revisão antes da prova)
+reset role; update public.theory_reviews set status = 'done'; select pg_temp.as_user('00000000-0000-4000-8000-0000000000ac');
 select is(public.theory_review_answer((select id from public.theory_reviews limit 1), 'lembrei'), null::date, 'tema encerrado: lembrei só registra');
 select is((select status from public.theory_reviews), 'done', 'continua encerrado');
 select is(public.theory_review_answer((select id from public.theory_reviews limit 1), 'esqueci'), pg_temp.today() + 1, 'tema encerrado: esqueci reabre para amanhã');

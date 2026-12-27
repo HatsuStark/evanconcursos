@@ -43,7 +43,7 @@ export function TheoryReviewCard({ taskId, sessionId, anyTime }: { taskId: strin
     <div className="glass card review-today">
       <RotateCcw size={20} style={{ color: 'var(--orange)' }} />
       <div style={{ flex: 1, minWidth: 220 }}>
-        <strong>Revisão {stage} de 3 deste tema{parts.data?.length ? ' (todas as partes)' : ''}</strong>
+        <strong>Revisão {stage} deste tema{parts.data?.length ? ' (todas as partes)' : ''}</strong>
         <div className="muted small">Tente lembrar antes de reler. Depois, veja a revisão curta, faça algumas questões e diga como foi.</div>
         {!!parts.data?.length && (
           <div className="muted small" style={{ marginTop: 4 }}>

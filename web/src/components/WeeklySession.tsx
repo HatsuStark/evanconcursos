@@ -13,7 +13,7 @@ import { useDueCounts } from '../lib/practice.ts';
 import { toggleTaskDone, type SubjectRow } from '../lib/plans.ts';
 import { nextQuestions, type Question } from '../lib/questions.ts';
 import { supabase } from '../lib/supabase.ts';
-import type { TheoryReview } from '../lib/theoryReviews.ts';
+import { rebalanceReviews, type TheoryReview } from '../lib/theoryReviews.ts';
 import { fetchGuide, type GuideRow } from './GuidePanel.tsx';
 import { QuestionsPanel } from './QuestionsPanel.tsx';
 import { ReviewCards } from './ReviewCards.tsx';
@@ -30,6 +30,7 @@ interface WeeklyTask { id: string; plan_id: string; minutes: number; goal_questi
 // que cada erro aconteceu, para ligá-lo ao tema. Refeita a cada abertura: o que já foi revisado não volta.
 async function loadSession(task: WeeklyTask) {
   const today = ymd(new Date());
+  await rebalanceReviews(task.plan_id);
   const { data: rows, error } = await supabase.from('theory_reviews')
     .select('id, task_id, session_id, stage, due_on, status, reviews, last_result, last_reviewed_at, task:tasks(title, subject_id)')
     .eq('plan_id', task.plan_id).eq('status', 'pending').lte('due_on', today).order('due_on').limit(500);
@@ -102,7 +103,7 @@ export function WeeklySession({ task, subjects, practiced }: { task: WeeklyTask;
             {steps.map((s) => (
               <li key={s.theme.id}>
                 <span>{wholeThemeTitle(s.theme.task.title)}</span>
-                <span className="faint small">{[subjectName(s.theme.task.subject_id), `revisão ${s.theme.stage} de 3`, s.errors.length && plural(s.errors.length, 'erro', 'erros')].filter(Boolean).join(' · ')}</span>
+                <span className="faint small">{[subjectName(s.theme.task.subject_id), `revisão ${s.theme.stage}`, s.errors.length && plural(s.errors.length, 'erro', 'erros')].filter(Boolean).join(' · ')}</span>
               </li>
             ))}
           </ol>
@@ -127,7 +128,7 @@ export function WeeklySession({ task, subjects, practiced }: { task: WeeklyTask;
           <div style={{ flex: 1, minWidth: 200 }}>
             <div className="faint small">Tema {phase.i + 1} de {n}{phase.part === 'errors' ? ' · erros do tema' : ''}</div>
             <strong>{wholeThemeTitle(step.theme.task.title)}</strong>
-            <div className="muted small">{subjectName(step.theme.task.subject_id)} · revisão {step.theme.stage} de 3</div>
+            <div className="muted small">{subjectName(step.theme.task.subject_id)} · revisão {step.theme.stage}</div>
           </div>
           <button className="btn ghost sm" onClick={() => setPhase(after(phase.i))}><SkipForward size={15} /> Pular tema</button>
           <div className="bar" style={{ flexBasis: '100%' }}><span style={{ width: `${((phase.i + (phase.part === 'errors' ? 0.6 : 0.1)) / n) * 100}%`, background: 'var(--lime)' }} /></div>

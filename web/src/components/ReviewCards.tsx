@@ -3,21 +3,23 @@ import { ListChecks, RotateCcw, ScrollText } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { splitMarks } from '../../../shared/ai/marks.ts';
 import { CLOZE_BLANK, asksRecall, buildReviewDeck, rememberAnswers, suggestVerdict, type CardAnswer, type ReviewCardType, type ReviewMemory, type ReviewSheet, type ReviewVerdict } from '../../../shared/domain/review-cards.ts';
+import { clearMissed, recordMissed } from '../lib/missedCards.ts';
 import { loadReviewMemory, reviewSessionTracker, saveReviewMemory } from '../lib/reviewCards.ts';
 import { answerTheoryReview, useTaskTheoryReview } from '../lib/theoryReviews.ts';
 import { fmtDate } from './ui.tsx';
 
-const TAGS: Record<ReviewCardType, [string, string]> = {
+export const TAGS: Record<ReviewCardType, [string, string]> = {
   recall: ['rc-recall', 'Tente lembrar'], cue: ['rc-cue', 'Gatilho de prova'], mnemo: ['rc-mnemo', 'Mnemônico'], cloze: ['rc-memo', 'Complete'], memo: ['rc-memo', 'Para memorizar'], trap: ['rc-trap', 'Pegadinha'],
 };
-const VERDICTS: { v: ReviewVerdict; label: string }[] = [{ v: 'lembrei', label: 'Lembrei bem' }, { v: 'parcial', label: 'Lembrei em parte' }, { v: 'esqueci', label: 'Esqueci' }];
+const VERDICT_LABEL: Record<ReviewVerdict, string> = { lembrei: 'lembrou bem', parcial: 'lembrou em parte', esqueci: 'precisa rever' };
 
-const Marked = ({ text }: { text: string }) => <>{splitMarks(text).map((p, i) => (p.bold ? <b key={i}>{p.text}</b> : <span key={i}>{p.text}</span>))}</>;
+export const Marked = ({ text }: { text: string }) => <>{splitMarks(text).map((p, i) => (p.bold ? <b key={i}>{p.text}</b> : <span key={i}>{p.text}</span>))}</>;
 // Frase com lacuna: o espaço em branco aparece como um traço destacado.
-const Blanked = ({ text }: { text: string }) => <>{text.split(CLOZE_BLANK).map((t, i) => <span key={i}>{i > 0 && <span className="rc-blank" aria-label="lacuna" />}{t}</span>)}</>;
+export const Blanked = ({ text }: { text: string }) => <>{text.split(CLOZE_BLANK).map((t, i) => <span key={i}>{i > 0 && <span className="rc-blank" aria-label="lacuna" />}{t}</span>)}</>;
 
-// Revisão curta em cartões: um por vez, com a resposta escondida nos de recordação. No fim, placar e o resultado da
-// revisão de teoria já sugerido.
+// Revisão curta em cartões: um por vez, com a resposta escondida nos de recordação; nos de certo ou errado o estudante
+// toca a resposta e o app corrige. No fim, o resultado da revisão de teoria sai do placar (80% = bem, 50% = em parte) e é
+// registrado sozinho: a agenda segue o que ele lembrou, não um clique. Cartão não lembrado vai para "Cartões que errei".
 // `next`: na revisão da semana, o passo seguinte (erros do tema ou próximo tema), no lugar das questões do tema.
 // `anyTime`: revisão livre (tela Revisões); registra a revisão do tema mesmo antes da data ou já encerrado.
 // `onFinish`: lembrados de cabeça e total, ao terminar o baralho (para o placar da sessão).
@@ -42,8 +44,9 @@ export function ReviewCards({ taskId, title, sheet, onShowSheet, onGoQuestions, 
   const [idx, setIdx] = useState(0);
   const [shown, setShown] = useState(false);
   const [answers, setAnswers] = useState<Record<string, CardAnswer>>({});
-  const [verdict, setVerdict] = useState<ReviewVerdict | null>(null);
-  const [saved, setSaved] = useState<{ next: string | null } | null>(null);
+  const [picked, setPicked] = useState<'Certo' | 'Errado' | null>(null);
+  const [saved, setSaved] = useState<{ next: string | null; verdict: ReviewVerdict } | null>(null);
+  const registered = useRef(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const started = useRef(Date.now());
@@ -56,7 +59,9 @@ export function ReviewCards({ taskId, title, sheet, onShowSheet, onGoQuestions, 
   function answer(a: CardAnswer) {
     if (!c) return;
     const next = { ...answers, [c.id]: a };
-    setAnswers(next); setShown(false); setIdx(idx + 1);
+    setAnswers(next); setShown(false); setPicked(null); setIdx(idx + 1);
+    if (a === 'again') void recordMissed(taskId, c, title);
+    else if (a === 'know' && memory.current?.missed.includes(c.id)) void clearMissed(taskId, c.id);
     const finished = idx + 1 >= cards.length, vals = asks.map((x) => next[x.id]);
     track.current({
       cards: cards.length, recallCards: asks.length, answered: Object.keys(next).length, remembered: vals.filter((v) => v === 'know').length,
@@ -71,25 +76,37 @@ export function ReviewCards({ taskId, title, sheet, onShowSheet, onGoQuestions, 
   function back() {
     if (idx === 0) return;
     const prev = cards[idx - 1]!, next = { ...answers }; delete next[prev.id];
-    setAnswers(next); setShown(false); setIdx(idx - 1);
+    setAnswers(next); setShown(false); setPicked(null); setIdx(idx - 1);
   }
+  function pick(v: 'Certo' | 'Errado') { if (c?.answer && !shown) { setPicked(v); setShown(true); } }
   function restart() {
-    setSeed((x) => x + 1); track.current = reviewSessionTracker(taskId); setIdx(0); setShown(false); setAnswers({}); setVerdict(null); setSaved(null); setError(''); started.current = Date.now();
+    setSeed((x) => x + 1); track.current = reviewSessionTracker(taskId); setIdx(0); setShown(false); setPicked(null); setAnswers({}); setError(''); started.current = Date.now();
   }
+  // Uma vez por abertura: "Revisar de novo" não conta outra revisão.
   async function register() {
-    if (!due.data) return;
+    if (!due.data || registered.current) return;
+    registered.current = true;
     setBusy(true); setError('');
     try {
-      setSaved({ next: await answerTheoryReview(due.data.id, verdict ?? suggested) });
+      setSaved({ next: await answerTheoryReview(due.data.id, suggested), verdict: suggested });
       await qc.invalidateQueries({ queryKey: ['theory-reviews'] });
-    } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+      void qc.invalidateQueries({ queryKey: ['missed-cards'] });
+    } catch (e) { registered.current = false; setError((e as Error).message); } finally { setBusy(false); }
   }
+  useEffect(() => { if (done && cards.length && due.data && !registered.current) void register(); });
 
   // Teclado: espaço revela ou passa; → já sei / próximo; ← não lembrei (com a resposta aberta) ou volta.
   const keyRef = useRef<(k: string) => boolean>(() => false);
   keyRef.current = (k) => {
     if (!c) return false;
     const ask = asksRecall(c.type);
+    if (c.answer && !shown) {
+      if (k === 'c' || k === 'C') { pick('Certo'); return true; }
+      if (k === 'e' || k === 'E') { pick('Errado'); return true; }
+      if (k === 'ArrowLeft') { back(); return true; }
+      return false;
+    }
+    if (c.answer && shown && (k === ' ' || k === 'Enter' || k === 'ArrowRight')) { answer(picked === c.answer ? 'know' : 'again'); return true; }
     if (k === ' ' || k === 'Enter') { if (ask && !shown) setShown(true); else if (!ask) answer('read'); else return false; return true; }
     if (k === 'ArrowRight') { if (ask && shown) answer('know'); else if (!ask) answer('read'); else setShown(true); return true; }
     if (k === 'ArrowLeft') { if (ask && shown) answer('again'); else back(); return true; }
@@ -144,11 +161,18 @@ export function ReviewCards({ taskId, title, sheet, onShowSheet, onGoQuestions, 
             </> : c.type === 'cloze' ? <p className="rc-big"><Blanked text={c.front} /></p>
               : asksRecall(c.type) ? <p className="rc-big"><Marked text={c.front} /></p>
               : <p className={c.type === 'trap' ? 'rc-trap-text' : 'rc-memo-text'}><Marked text={c.front} /></p>}
-            {asksRecall(c.type) && (shown
+            {c.answer && shown && <div className={'rc-tf-result ' + (picked === c.answer ? 'ok' : 'bad')}>{picked === c.answer ? 'Você acertou' : `Você marcou ${picked}`}</div>}
+            {c.answer && !shown ? null : asksRecall(c.type) && (shown
               ? <div className="rc-answer"><Marked text={c.back ?? ''} /></div>
               : <button className="rc-reveal" onClick={() => setShown(true)}>{c.type === 'mnemo' ? 'Tente decifrar cada letra.' : c.type === 'cloze' ? 'Complete de cabeça.' : 'Responda de cabeça.'} Toque para ver.</button>)}
           </div>
-          {asksRecall(c.type) && !shown ? <div className="rc-hint">Espaço ou toque para revelar{idx > 0 ? ' · ← volta' : ''}</div>
+          {c.answer && !shown ? <>
+              <div className="rc-actions"><button className="btn rc-tf" onClick={() => pick('Certo')}>Certo</button><button className="btn rc-tf" onClick={() => pick('Errado')}>Errado</button></div>
+              <div className="rc-hint">C = certo · E = errado{idx > 0 ? ' · ← volta' : ''}</div>
+            </> : c.answer ? <>
+              <div className="rc-actions one"><button className="btn" onClick={() => answer(picked === c.answer ? 'know' : 'again')}>Próximo</button></div>
+              <div className="rc-hint">→ próximo</div>
+            </> : asksRecall(c.type) && !shown ? <div className="rc-hint">Espaço ou toque para revelar{idx > 0 ? ' · ← volta' : ''}</div>
             : asksRecall(c.type) ? <>
               <div className="rc-actions"><button className="btn rc-again" onClick={() => answer('again')}>Não lembrei</button><button className="btn rc-know" onClick={() => answer('know')}>Já sei</button></div>
               <div className="rc-hint">← não lembrei · → já sei</div>
@@ -168,15 +192,10 @@ export function ReviewCards({ taskId, title, sheet, onShowSheet, onGoQuestions, 
               <p className="small muted" style={{ margin: 0 }}>Vão aparecer primeiro na próxima vez:</p>
               <ul className="rc-miss">{asks.filter((x) => answers[x.id] === 'again').map((x) => <li key={x.id}><Marked text={x.type === 'mnemo' ? `${x.mnemonic}: ${x.back ?? ''}` : x.back ?? ''} /></li>)}</ul>
             </>}
-            {due.data && !saved && (
-              <div className="rc-verdict">
-                <span className="small">{due.data.status === 'done' ? 'Como foi esta revisão?' : `Como foi esta revisão (${due.data.stage} de 3)?`}</span>
-                <div className="segmented">{VERDICTS.map((x) => <button key={x.v} className={(verdict ?? suggested) === x.v ? 'on' : ''} onClick={() => setVerdict(x.v)}>{x.label}</button>)}</div>
-                <button className="btn sm" disabled={busy} onClick={register}>{busy ? <><span className="spinner" /> Registrando…</> : 'Registrar revisão'}</button>
-                {error && <p className="error" style={{ margin: 0 }}>{error}</p>}
-              </div>
-            )}
-            {saved && <p className="rc-saved"><RotateCcw size={15} /> {saved.next ? `Revisão registrada. Este tema volta em ${fmtDate(saved.next)}.` : 'Revisões deste tema concluídas.'}</p>}
+            {due.data && !saved && busy && <p className="muted small" style={{ margin: 0 }}><span className="spinner" /> Registrando a revisão…</p>}
+            {error && <p className="error" style={{ margin: 0 }}>{error} <button className="link-btn" onClick={register}>Tentar de novo</button></p>}
+            {saved && <p className="rc-saved"><RotateCcw size={15} /> Você {VERDICT_LABEL[saved.verdict]}. {saved.next ? `Este tema volta em ${fmtDate(saved.next)}.` : 'Não há mais revisão dele antes da prova.'}</p>}
+            {asks.some((x) => answers[x.id] === 'again') && <p className="faint small" style={{ margin: 0 }}>Os que você não lembrou voltam amanhã em Cartões que errei.</p>}
             <div className="rc-links">
               {next ? <button className="btn" disabled={!!due.data && !saved} title={due.data && !saved ? 'Registre a revisão primeiro' : undefined} onClick={next.onClick}>{next.label}</button>
                 : onGoQuestions && <button className="btn" onClick={onGoQuestions}><ListChecks size={16} /> Fazer questões do tema</button>}

@@ -1,6 +1,7 @@
 import { ChevronDown, Headphones, Layers, Library, Play, RotateCcw } from 'lucide-react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { wholeThemeTitle } from '../../../shared/domain/parts.ts';
+import { missedMinutes } from '../../../shared/domain/missed-cards.ts';
 import { groupReviews, memoryStrength, strengthLabel, upcomingDays } from '../../../shared/domain/theory-reviews.ts';
 import { ReviewLibrary } from '../components/ReviewLibrary.tsx';
 import { Shell } from '../components/Shell.tsx';
@@ -90,9 +91,9 @@ export function ReviewsPage() {
       <div className="stats" style={{ marginTop: 14 }}>
         <div className="stat"><strong style={{ color: 'var(--cyan)' }}>{rows.length}</strong><span>temas</span></div>
         <div className="stat"><strong style={{ color: 'var(--lime)' }}>{rows.reduce((a, x) => a + x.reviews, 0)}</strong><span>revisões feitas</span></div>
-        <div className="stat"><strong style={{ color: 'var(--violet)' }}>{g.finished.length}</strong><span>consolidados</span></div>
+        <div className="stat"><strong style={{ color: 'var(--violet)' }}>{rows.filter((x) => x.stage >= 4 || x.status === 'done').length}</strong><span>consolidados</span></div>
       </div>
-      <p className="faint small">Revise qualquer tema quando quiser: toda revisão conta. As sugestões seguem 1, 7 e 30 dias. A força sobe quando você lembra e cai quando esquece ou passa muito tempo sem rever.</p>
+      <p className="faint small">Revise qualquer tema quando quiser: toda revisão conta. As sugestões seguem 1, 7 e 30 dias e depois 2, 4 e 8 meses, até a prova; o resultado sai do quanto você lembrou nos cartões. A força sobe quando você lembra e cai quando esquece ou passa muito tempo sem rever.</p>
     </section>
   );
 
@@ -104,6 +105,15 @@ export function ReviewsPage() {
       </div>
       {tab === 'acervo' ? <ReviewLibrary planId={r.active.data.plan.id} subjects={subjects} /> : <>
       {hero}
+      {r.missed > 0 && (
+        <div className="glass card material-row">
+          <div style={{ flex: 1, minWidth: 200 }}>
+            <strong>Cartões que errei</strong>
+            <div className="muted small">{plural(r.missed, 'cartão', 'cartões')} de vários temas · ~{missedMinutes(r.missed)} min · voltam até você lembrar</div>
+          </div>
+          <Link className="btn" to="/revisoes/erradas"><Play size={16} /> Revisar</Link>
+        </div>
+      )}
 
       <div className="rv-week" aria-label="Sugestões dos próximos 7 dias">
         {week.map((d) => (

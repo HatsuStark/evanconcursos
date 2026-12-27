@@ -2,13 +2,14 @@
 // (dailyReviews/weeklyState em shared/domain/theory-reviews.ts; na semanal, buildWeeklyQueue em weekly-review.ts).
 import { PRACTICE_MIN_PER_QUESTION } from '../../../shared/domain/scheduler.ts';
 import { dailyReviews, weeklyState } from '../../../shared/domain/theory-reviews.ts';
-import { buildWeeklyQueue, weeklyReviewBudget } from '../../../shared/domain/weekly-review.ts';
+import { buildWeeklyQueue, THEME_MIN, weeklyReviewBudget } from '../../../shared/domain/weekly-review.ts';
+import { useMissedDeck } from './missedCards.ts';
 import { today, useActivePlan } from './plans.ts';
 import { useDueCounts } from './practice.ts';
 import { useTheoryReviews } from './theoryReviews.ts';
 
 // Estimativa de tempo, em minutos: revisão curta de um tema, questão errada refeita, flashcard.
-const MIN_THEME = 4, MIN_ERROR = 1.5, MIN_CARD = 0.5;
+const MIN_THEME = THEME_MIN, MIN_ERROR = 1.5, MIN_CARD = 0.5;
 
 // Dia comum: até 3 temas; erros e flashcards esperam a revisão da semana. No dia da semanal (ou depois, enquanto não for
 // feita): o que cabe no bloco dela, como a sessão monta (o resto fica para a semana seguinte), mais as questões da semana.
@@ -18,6 +19,8 @@ export function useReviewToday() {
   const planId = active.data?.plan.id;
   const reviews = useTheoryReviews(planId);
   const due = useDueCounts(planId);
+  // Cartões que errei vencidos hoje (baralho curto, todo dia, fora da conta de temas e do tempo da semanal).
+  const missed = useMissedDeck(planId).data?.length ?? 0;
   const t0 = today();
   const weekly = weeklyState(active.data?.tasks ?? [], t0);
   const daily = dailyReviews(reviews.data ?? [], t0, weekly);
@@ -37,6 +40,6 @@ export function useReviewToday() {
   const minutes = Math.max(1, Math.round(themes.length * MIN_THEME + nErrors * MIN_ERROR + nCards * MIN_CARD + practice * PRACTICE_MIN_PER_QUESTION));
   return {
     active, reviews, today: t0, ...daily, themes, deferred, weekly: weekly.open, nextWeekly: weekly.next?.date ?? null,
-    errors, cards, nErrors, nCards, practice, total, minutes,
+    errors, cards, nErrors, nCards, practice, total, minutes, missed,
   };
 }

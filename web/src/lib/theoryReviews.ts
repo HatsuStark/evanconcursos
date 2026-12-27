@@ -1,4 +1,4 @@
-// Revisão de teoria: temas estudados que voltam em 1, 7 e 30 dias. As regras ficam no banco (theory_review_answer).
+// Revisão de teoria: temas estudados que voltam em 1, 7 e 30 dias, depois 60, 120 e 240, até a prova. As regras ficam no banco (theory_review_answer).
 import { useQuery } from '@tanstack/react-query';
 import { ymd } from '../../../shared/domain/dates.ts';
 import { partOf } from '../../../shared/domain/parts.ts';
@@ -10,11 +10,23 @@ export interface TheoryReview {
   task: { title: string; subject_id: string | null };
 }
 
+// Fila sem acúmulo: no dia da revisão semanal, o que não cabe no bloco vai para as semanas seguintes (regras no banco,
+// theory_reviews_rebalance). Uma vez por dia e plano neste aparelho; falhar não impede a tela.
+const rebalanced = new Set<string>();
+export async function rebalanceReviews(planId: string) {
+  const key = `${planId}:${ymd(new Date())}`;
+  if (rebalanced.has(key)) return;
+  rebalanced.add(key);
+  const { error } = await supabase.rpc('theory_reviews_rebalance', { p_plan: planId });
+  if (error) { rebalanced.delete(key); console.error('rebalance:', error.message); }
+}
+
 // Todos os temas do plano, em ordem de data; a situação de cada um sai de groupReviews.
 export const useTheoryReviews = (planId: string | undefined) => useQuery({
   queryKey: ['theory-reviews', planId],
   enabled: !!planId,
   queryFn: async () => {
+    await rebalanceReviews(planId!);
     const { data, error } = await supabase.from('theory_reviews').select('id, task_id, session_id, stage, due_on, status, reviews, last_result, last_reviewed_at, task:tasks(title, subject_id)')
       .eq('plan_id', planId!).order('due_on').limit(1000);
     if (error) throw new Error(error.message);

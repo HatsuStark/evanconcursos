@@ -42,7 +42,7 @@ export function bucketOf(t: ThemeInput, today: string, mix: Mix = MIX): Bucket {
 export function reasonsOf(t: ThemeInput, today: string): string[] {
   const out: string[] = [];
   if (t.studiedOn) { const d = days(t.studiedOn, today); out.push(d <= 0 ? 'estudado hoje' : `estudado há ${d} ${d === 1 ? 'dia' : 'dias'}`); }
-  if (t.stage >= 1) out.push(`revisão ${t.stage} de 3`);
+  if (t.stage >= 1) out.push(`revisão ${t.stage}`);
   if (t.dueOn && days(t.dueOn, today) > 0) out.push(`revisão atrasada ${days(t.dueOn, today)} ${days(t.dueOn, today) === 1 ? 'dia' : 'dias'}`);
   if (t.lastResult === 'esqueci') out.push('na revisão anterior, marcou que esqueceu');
   if (t.lastResult === 'parcial') out.push('na revisão anterior, lembrou em parte');
