@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CLOZE_BLANK, MAX_CARDS, allReviewCards, clozeOf, asksRecall, buildReviewDeck, emptyMemory, rememberAnswers, suggestVerdict, type ReviewSheet } from './review-cards.ts';
+import { CLOZE_BLANK, MAX_CARDS, allReviewCards, cardWords, clozeOf, sameCard, asksRecall, buildReviewDeck, emptyMemory, rememberAnswers, suggestVerdict, type ReviewSheet } from './review-cards.ts';
 
 const sheet: ReviewSheet = {
   perguntas: [{ pergunta: 'Pena do peculato?', resposta: 'Reclusão de 2 a 12 anos e multa.' }],
@@ -92,5 +92,27 @@ describe('review cards', () => {
     expect(all.map((c) => c.label)).toEqual(expect.arrayContaining(['Pegadinha', 'Distinção essencial', 'Exemplo curto', 'Síntese']));
     expect(all.at(-1)).toMatchObject({ type: 'memo', label: 'Síntese' });
     expect(all.filter((c) => c.label === 'Registro de ponto')).toHaveLength(1);
+  });
+  it('com ficha: sai o cartão das listas antigas que repete um da ficha, e a nota da IA sobre o material', () => {
+    const ficha = {
+      subtitulo: 's', conceito_chave: 'c', icone: 'lei' as const,
+      blocos: [{ titulo: 'Conceito de posse', icone: 'pessoa' as const, itens: ['**Posse** é o ato que investe o cidadão em cargo público (art. 46).'] }],
+      sintese: 'POSSE → EXERCÍCIO', como_cai: { afirmacao: 'Posse e exercício são o mesmo ato.', explicacao: 'A posse investe no cargo; o exercício é assumir as atribuições.', gabarito: 'Errado' as const },
+      distincao: { termos: '', explicacao: '' }, exemplo: { situacao: '', solucao: '' },
+      pegadinha: { frase: '', explicacao: '' }, passo_mental: [], para_fixar: [],
+    };
+    const all = allReviewCards({
+      ficha,
+      perguntas: [{ pergunta: 'Qual ato investe o cidadão em cargo público?', resposta: 'A posse, que investe o cidadão em cargo público (art. 46).' }, { pergunta: 'Quem comunica o início do exercício?', resposta: 'O chefe da repartição.' }],
+      memorizar: ['Posse é o ato que investe o cidadão em cargo público (art. 46)'],
+      pegadinhas: ['Competência para dar posse: não consta nos trechos fornecidos, não afirmar como regra.'],
+    });
+    expect(all.map((c) => c.front)).toEqual(expect.arrayContaining(['Quem comunica o início do exercício?']));
+    expect(all.filter((c) => /investe o cidadão/.test(c.front + (c.back ?? '')))).toHaveLength(1);
+    expect(all.some((c) => /trechos fornecidos/.test(c.front))).toBe(false);
+  });
+  it('cartões parecidos: 60% das palavras do menor', () => {
+    expect(sameCard(cardWords({ front: 'Qual ato investe o cidadão em cargo público?' }), cardWords({ front: 'Posse é o ato que investe o cidadão em cargo público' }))).toBe(true);
+    expect(sameCard(cardWords({ front: 'Prazo para tomar posse' }), cardWords({ front: 'Requisitos da aposentadoria compulsória por idade' }))).toBe(false);
   });
 });

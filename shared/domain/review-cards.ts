@@ -88,7 +88,39 @@ export function allReviewCards(s: ReviewSheet): ReviewCard[] {
     return c ? [card('cloze', c.front, { back: c.back, label: b.titulo.replace(/\*\*/g, ''), tone: i % 3 === 0 ? 'dark' as const : 'red' as const })] : [];
   })));
   const synth = clean(f.sintese) ? [card('memo', f.sintese.replace(/\*\*/g, ''), { label: 'Síntese', tone: 'dark' })] : [];
-  return [...interleave([fAsks, blocks, cues, mnemos, recalls, clozes]), ...interleave([synth, memos, traps])];
+  // Com ficha, as listas antigas costumam repetir o mesmo fato com outras palavras (a posse "investe no cargo" virava
+  // lacuna, leitura e pergunta): os da ficha ficam todos, e dos outros saem os que repetem um que ficou, nesta ordem.
+  const keep = distinct([...fAsks, ...blocks], [mnemos, cues, recalls, clozes, memos, traps].flat());
+  const kept = (l: ReviewCard[]) => l.filter((c) => keep.has(c));
+  return [...interleave([fAsks, blocks, cues, mnemos, recalls, clozes].map(kept)), ...interleave([synth, kept(memos), kept(traps)])];
+}
+
+// Palavras de conteúdo de um cartão (frente e verso), sem acento, para comparar cartões entre si.
+const FILLER = new Set(['julgue', 'certo', 'errado', 'qual', 'quais', 'diferenca', 'solucao', 'segundo', 'sendo', 'esta', 'este', 'essa', 'esse', 'isso', 'pode', 'deve', 'todos', 'todas', 'mesmo', 'apenas', 'desde', 'cada', 'outro', 'outra', 'para', 'como', 'pela', 'pelo', 'entre', 'quando', 'onde', 'sobre', 'mais', 'menos', 'nao', 'sim', 'artigo']);
+export function cardWords(c: Pick<ReviewCard, 'front' | 'back'>): Set<string> {
+  const text = `${c.front} ${c.back ?? ''}`.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\*\*|_+/g, ' ');
+  return new Set((text.match(/[a-z0-9]{4,}/g) ?? []).filter((w) => !FILLER.has(w)));
+}
+// Dois cartões dizem a mesma coisa quando 60% das palavras do menor estão no outro (o menor com 3 palavras ou mais).
+export const SAME_CARD = 0.6;
+export function sameCard(a: Set<string>, b: Set<string>) {
+  const [small, big] = a.size <= b.size ? [a, b] : [b, a];
+  if (small.size < 3) return false;
+  let hit = 0;
+  for (const w of small) if (big.has(w)) hit++;
+  return hit / small.size >= SAME_CARD;
+}
+// Nota da IA sobre o próprio material ("não consta nos trechos fornecidos"): não é conteúdo para o aluno.
+const META_NOTE = /trechos? fornecidos?|textos? fornecidos?|material fornecido|n[ãa]o consta[m]? n[oa]s? (trechos?|textos?|material|fontes?)/i;
+// `fixed` ficam sempre; dos `cards`, na ordem dada, fica o que não repete um que já ficou.
+function distinct(fixed: ReviewCard[], cards: ReviewCard[]): Set<ReviewCard> {
+  const kept = fixed.map((c) => ({ c, w: cardWords(c) }));
+  for (const c of cards) {
+    if (META_NOTE.test(`${c.front} ${c.back ?? ''}`)) continue;
+    const w = cardWords(c);
+    if (!kept.some((k) => sameCard(k.w, w))) kept.push({ c, w });
+  }
+  return new Set(kept.map((k) => k.c));
 }
 
 // Sequência do dia: sai o que o aluno já sabe; o que ele não lembrou vem primeiro; dos cartões de leitura, os ainda não

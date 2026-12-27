@@ -3,13 +3,12 @@ import { CheckCircle2, ChevronRight, Layers, Lightbulb, Play, RotateCcw, Shuffle
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { allReviewCards, type ReviewSheet } from '../../../shared/domain/review-cards.ts';
-import { buildWeeklyQueue, pickExtra, schemeBranches, schemeDeck } from '../../../shared/domain/weekly-review.ts';
+import { buildWeeklyQueue, pickExtra, schemeBranches, schemeDeck, weeklyReviewBudget } from '../../../shared/domain/weekly-review.ts';
 import type { TrueFalseItem } from '../../../shared/ai/true-false.ts';
 import { fetchTrueFalse } from '../lib/reviewCards.ts';
 import { SchemeSort, TrueFalseDrill } from './ReviewDrills.tsx';
 import { wholeThemeTitle } from '../../../shared/domain/parts.ts';
 import { ymd } from '../../../shared/domain/dates.ts';
-import { PRACTICE_MIN_PER_QUESTION } from '../../../shared/domain/scheduler.ts';
 import { useDueCounts } from '../lib/practice.ts';
 import { toggleTaskDone, type SubjectRow } from '../lib/plans.ts';
 import { nextQuestions, type Question } from '../lib/questions.ts';
@@ -26,7 +25,6 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
 
 // goal_questions: meta das questões da semana (etapa depois dos temas); o resto do tempo é da revisão.
 interface WeeklyTask { id: string; plan_id: string; minutes: number; goal_questions: number; done_at: string | null }
-const reviewBudget = (t: WeeklyTask) => t.minutes - t.goal_questions * PRACTICE_MIN_PER_QUESTION;
 
 // Foto da sessão no momento em que abre: temas vencidos, erros vencidos (do cache, sem créditos) e a sessão de estudo em
 // que cada erro aconteceu, para ligá-lo ao tema. Refeita a cada abertura: o que já foi revisado não volta.
@@ -49,7 +47,7 @@ async function loadSession(task: WeeklyTask) {
     for (const a of (att ?? []) as { qid: string; session_id: string }[]) if (!sessionOf.has(a.qid)) sessionOf.set(a.qid, a.session_id);
   }
   const themes = (rows ?? []) as unknown as TheoryReview[];
-  const queue = buildWeeklyQueue(themes, questions.map((q) => ({ qid: q.qid, session_id: sessionOf.get(q.qid) ?? null })), reviewBudget(task), today);
+  const queue = buildWeeklyQueue(themes, questions.map((q) => ({ qid: q.qid, session_id: sessionOf.get(q.qid) ?? null })), weeklyReviewBudget(task), today);
   return { queue, byQid: new Map(questions.map((q) => [q.qid, q])) };
 }
 

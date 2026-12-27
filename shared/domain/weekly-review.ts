@@ -2,6 +2,8 @@
 // Cada tema vira um passo (cartões da revisão curta e, em seguida, os erros dele); os erros sem tema, ou de temas que
 // ficaram para depois, fecham a sessão misturando matérias. O que não cabe continua vencido e entra na próxima semana.
 
+import { PRACTICE_MIN_PER_QUESTION } from './scheduler.ts';
+
 export const THEME_MIN = 4, ERROR_MIN = 1.5;
 export const ERRORS_PER_THEME = 5;
 const MIN_BUDGET = 30;
@@ -16,6 +18,9 @@ const daysBetween = (a: string, b: string) => Math.round((Date.parse(b) - Date.p
 export function themeScore(t: WeeklyTheme, errors: number, today: string) {
   return Math.max(0, daysBetween(t.due_on, today)) + (t.last_result === 'esqueci' ? 7 : t.last_result === 'parcial' ? 3 : 0) + 2 * Math.min(errors, ERRORS_PER_THEME);
 }
+
+// Tempo do bloco que sobra para os temas e erros depois das questões da semana (goal_questions).
+export const weeklyReviewBudget = (t: { minutes: number; goal_questions: number }) => t.minutes - (t.goal_questions ?? 0) * PRACTICE_MIN_PER_QUESTION;
 
 // `errors` em ordem de vencimento (como vêm do caderno). `minutes`: tempo do bloco da revisão semanal.
 export function buildWeeklyQueue<T extends WeeklyTheme>(themes: T[], errors: WeeklyError[], minutes: number, today: string) {

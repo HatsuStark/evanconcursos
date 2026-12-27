@@ -49,10 +49,10 @@ export function ReviewsPage() {
     <div className="glass rv-hero">
       <div className="rv-hero-main">
         <span className="badge lime">Revisão da semana</span>
-        <h2>{r.total ? [r.themes.length && plural(r.themes.length, 'tema', 'temas'), r.nErrors && plural(r.nErrors, 'erro', 'erros'), r.nCards && plural(r.nCards, 'flashcard', 'flashcards')].filter(Boolean).join(' · ') : 'Tudo em dia nesta semana'}</h2>
+        <h2>{r.total || r.practice ? [r.themes.length && plural(r.themes.length, 'tema', 'temas'), r.nErrors && plural(r.nErrors, 'erro', 'erros'), r.nCards && plural(r.nCards, 'flashcard', 'flashcards'), r.practice && plural(r.practice, 'questão', 'questões')].filter(Boolean).join(' · ') : 'Tudo em dia nesta semana'}</h2>
         <p className="muted">Guiada, um tema por vez: cartões, erros do tema e as questões da semana.</p>
       </div>
-      <Link className="btn rv-start" to={`/estudo/${r.weekly.id}`}><Play size={18} /> Começar{r.total ? ` · ~${r.minutes} min` : ''}</Link>
+      <Link className="btn rv-start" to={`/estudo/${r.weekly.id}`}><Play size={18} /> Começar{r.total || r.practice ? ` · ~${r.minutes} min` : ''}</Link>
     </div>
   ) : r.themes.length ? (
     <div className="glass rv-hero">

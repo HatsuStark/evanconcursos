@@ -1,6 +1,8 @@
 // Revisão de hoje, numa conta só: o número da barra lateral, o topo da tela Revisões e a sessão usam as mesmas regras
-// (dailyReviews/weeklyState em shared/domain/theory-reviews.ts).
+// (dailyReviews/weeklyState em shared/domain/theory-reviews.ts; na semanal, buildWeeklyQueue em weekly-review.ts).
+import { PRACTICE_MIN_PER_QUESTION } from '../../../shared/domain/scheduler.ts';
 import { dailyReviews, weeklyState } from '../../../shared/domain/theory-reviews.ts';
+import { buildWeeklyQueue, weeklyReviewBudget } from '../../../shared/domain/weekly-review.ts';
 import { today, useActivePlan } from './plans.ts';
 import { useDueCounts } from './practice.ts';
 import { useTheoryReviews } from './theoryReviews.ts';
@@ -8,8 +10,9 @@ import { useTheoryReviews } from './theoryReviews.ts';
 // Estimativa de tempo, em minutos: revisão curta de um tema, questão errada refeita, flashcard.
 const MIN_THEME = 4, MIN_ERROR = 1.5, MIN_CARD = 0.5;
 
-// Dia comum: até 3 temas; erros e flashcards esperam a revisão da semana. No dia da semanal (ou depois,
-// enquanto não for feita): tudo o que venceu. Sem semanal pela frente: até 5 temas e o resto também.
+// Dia comum: até 3 temas; erros e flashcards esperam a revisão da semana. No dia da semanal (ou depois, enquanto não for
+// feita): o que cabe no bloco dela, como a sessão monta (o resto fica para a semana seguinte), mais as questões da semana.
+// Sem semanal pela frente: até 5 temas e o resto também.
 export function useReviewToday() {
   const active = useActivePlan();
   const planId = active.data?.plan.id;
@@ -20,11 +23,20 @@ export function useReviewToday() {
   const daily = dailyReviews(reviews.data ?? [], t0, weekly);
   const extras = daily.mode !== 'daily';
   const errors = due.data?.errors ?? 0, cards = due.data?.cards ?? 0;
-  const nErrors = extras ? errors : 0, nCards = extras ? cards : 0;
-  const total = daily.themes.length + nErrors + nCards;
-  const minutes = Math.max(1, Math.round(daily.themes.length * MIN_THEME + nErrors * MIN_ERROR + nCards * MIN_CARD));
+  let themes = daily.themes, nErrors = extras ? errors : 0, deferred = daily.deferred, practice = 0;
+  const nCards = extras ? cards : 0;
+  if (weekly.open) {
+    // Aqui os erros ainda não estão ligados aos temas: entram depois deles, como na sessão os que sobram.
+    const q = buildWeeklyQueue(daily.themes, Array.from({ length: errors }, (_, i) => ({ qid: String(i), session_id: null })), weeklyReviewBudget(weekly.open), t0);
+    themes = q.steps.map((s) => s.theme);
+    nErrors = q.loose.length;
+    deferred = q.deferredThemes;
+    practice = weekly.open.goal_questions ?? 0;
+  }
+  const total = themes.length + nErrors + nCards;
+  const minutes = Math.max(1, Math.round(themes.length * MIN_THEME + nErrors * MIN_ERROR + nCards * MIN_CARD + practice * PRACTICE_MIN_PER_QUESTION));
   return {
-    active, reviews, today: t0, ...daily, weekly: weekly.open, nextWeekly: weekly.next?.date ?? null,
-    errors, cards, nErrors, nCards, total, minutes,
+    active, reviews, today: t0, ...daily, themes, deferred, weekly: weekly.open, nextWeekly: weekly.next?.date ?? null,
+    errors, cards, nErrors, nCards, practice, total, minutes,
   };
 }
