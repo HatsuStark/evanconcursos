@@ -3,7 +3,8 @@ import { ListChecks, RotateCcw, ScrollText } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { splitMarks } from '../../../shared/ai/marks.ts';
 import { CLOZE_BLANK, asksRecall, buildReviewDeck, rememberAnswers, suggestVerdict, type CardAnswer, type ReviewCardType, type ReviewMemory, type ReviewSheet, type ReviewVerdict } from '../../../shared/domain/review-cards.ts';
-import { clearMissed, recordMissed } from '../lib/missedCards.ts';
+import { rateFromTheme } from '../lib/deck.ts';
+import { useActivePlan } from '../lib/plans.ts';
 import { loadReviewMemory, reviewSessionTracker, saveReviewMemory } from '../lib/reviewCards.ts';
 import { answerTheoryReview, useTaskTheoryReview } from '../lib/theoryReviews.ts';
 import { fmtDate } from './ui.tsx';
@@ -19,7 +20,8 @@ export const Blanked = ({ text }: { text: string }) => <>{text.split(CLOZE_BLANK
 
 // Revisão curta em cartões: um por vez, com a resposta escondida nos de recordação; nos de certo ou errado o estudante
 // toca a resposta e o app corrige. No fim, o resultado da revisão de teoria sai do placar (80% = bem, 50% = em parte) e é
-// registrado sozinho: a agenda segue o que ele lembrou, não um clique. Cartão não lembrado vai para "Cartões que errei".
+// registrado sozinho: a agenda segue o que ele lembrou, não um clique. Cada resposta também conta na agenda do cartão no
+// baralho do dia (Não lembrei = Errei, Já sei = Bom).
 // `next`: na revisão da semana, o passo seguinte (erros do tema ou próximo tema), no lugar das questões do tema.
 // `anyTime`: revisão livre (tela Revisões); registra a revisão do tema mesmo antes da data ou já encerrado.
 // `onFinish`: lembrados de cabeça e total, ao terminar o baralho (para o placar da sessão).
@@ -29,6 +31,9 @@ export function ReviewCards({ taskId, title, sheet, onShowSheet, onGoQuestions, 
 }) {
   const qc = useQueryClient();
   const due = useTaskTheoryReview(taskId, anyTime);
+  const plan = useActivePlan().data;
+  const examDate = plan && !plan.openEnded ? plan.notice.exam_date : null;
+  const cardAt = useRef(Date.now());
   // Memória do banco (o que já sabe, o que não lembrou, o que já leu). O baralho é montado ao carregar e ao recomeçar;
   // gravar a memória no fim não troca os cartões na tela.
   const memory = useRef<ReviewMemory | null>(null);
@@ -60,8 +65,8 @@ export function ReviewCards({ taskId, title, sheet, onShowSheet, onGoQuestions, 
     if (!c) return;
     const next = { ...answers, [c.id]: a };
     setAnswers(next); setShown(false); setPicked(null); setIdx(idx + 1);
-    if (a === 'again') void recordMissed(taskId, c, title);
-    else if (a === 'know' && memory.current?.missed.includes(c.id)) void clearMissed(taskId, c.id);
+    if (a !== 'read') void rateFromTheme(taskId, c, a === 'know', examDate, Date.now() - cardAt.current);
+    cardAt.current = Date.now();
     const finished = idx + 1 >= cards.length, vals = asks.map((x) => next[x.id]);
     track.current({
       cards: cards.length, recallCards: asks.length, answered: Object.keys(next).length, remembered: vals.filter((v) => v === 'know').length,
@@ -90,7 +95,7 @@ export function ReviewCards({ taskId, title, sheet, onShowSheet, onGoQuestions, 
     try {
       setSaved({ next: await answerTheoryReview(due.data.id, suggested), verdict: suggested });
       await qc.invalidateQueries({ queryKey: ['theory-reviews'] });
-      void qc.invalidateQueries({ queryKey: ['missed-cards'] });
+      void qc.invalidateQueries({ queryKey: ['deck'] });
     } catch (e) { registered.current = false; setError((e as Error).message); } finally { setBusy(false); }
   }
   useEffect(() => { if (done && cards.length && due.data && !registered.current) void register(); });
@@ -195,7 +200,7 @@ export function ReviewCards({ taskId, title, sheet, onShowSheet, onGoQuestions, 
             {due.data && !saved && busy && <p className="muted small" style={{ margin: 0 }}><span className="spinner" /> Registrando a revisão…</p>}
             {error && <p className="error" style={{ margin: 0 }}>{error} <button className="link-btn" onClick={register}>Tentar de novo</button></p>}
             {saved && <p className="rc-saved"><RotateCcw size={15} /> Você {VERDICT_LABEL[saved.verdict]}. {saved.next ? `Este tema volta em ${fmtDate(saved.next)}.` : 'Não há mais revisão dele antes da prova.'}</p>}
-            {asks.some((x) => answers[x.id] === 'again') && <p className="faint small" style={{ margin: 0 }}>Os que você não lembrou voltam amanhã em Cartões que errei.</p>}
+            {asks.some((x) => answers[x.id] === 'again') && <p className="faint small" style={{ margin: 0 }}>Os que você não lembrou voltam logo no Baralho do dia.</p>}
             <div className="rc-links">
               {next ? <button className="btn" disabled={!!due.data && !saved} title={due.data && !saved ? 'Registre a revisão primeiro' : undefined} onClick={next.onClick}>{next.label}</button>
                 : onGoQuestions && <button className="btn" onClick={onGoQuestions}><ListChecks size={16} /> Fazer questões do tema</button>}

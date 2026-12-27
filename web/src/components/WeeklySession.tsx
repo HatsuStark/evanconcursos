@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { CheckCircle2, ChevronRight, Layers, Lightbulb, Play, RotateCcw, Shuffle, SkipForward } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { allReviewCards, type ReviewSheet } from '../../../shared/domain/review-cards.ts';
+import { allReviewCards, suggestVerdict, type ReviewSheet } from '../../../shared/domain/review-cards.ts';
 import { buildWeeklyQueue, pickExtra, schemeBranches, schemeDeck, weeklyReviewBudget } from '../../../shared/domain/weekly-review.ts';
 import type { TrueFalseItem } from '../../../shared/ai/true-false.ts';
 import { fetchTrueFalse } from '../lib/reviewCards.ts';
@@ -13,7 +13,7 @@ import { useDueCounts } from '../lib/practice.ts';
 import { toggleTaskDone, type SubjectRow } from '../lib/plans.ts';
 import { nextQuestions, type Question } from '../lib/questions.ts';
 import { supabase } from '../lib/supabase.ts';
-import { rebalanceReviews, type TheoryReview } from '../lib/theoryReviews.ts';
+import { answerTheoryReview, rebalanceReviews, type TheoryReview } from '../lib/theoryReviews.ts';
 import { fetchGuide, type GuideRow } from './GuidePanel.tsx';
 import { QuestionsPanel } from './QuestionsPanel.tsx';
 import { ReviewCards } from './ReviewCards.tsx';
@@ -54,7 +54,7 @@ async function loadSession(task: WeeklyTask) {
 
 type Phase = { at: 'intro' } | { at: 'theme'; i: number; part: 'cards' | 'errors' } | { at: 'practice' } | { at: 'closing' };
 
-// Revisão da semana guiada: um tema por vez (cartões da revisão curta, depois os erros dele), as questões da semana
+// Revisão da semana guiada: um tema por vez (um exercício e os erros dele; os cartões estão no Baralho do dia), as questões da semana
 // (inéditas, dos temas já estudados, misturadas, sem tempo e com dicas) e no fim os erros soltos e os
 // mnemônicos. Tudo por toque: nada para digitar. practiced: questões da semana já respondidas.
 export function WeeklySession({ task, subjects, practiced }: { task: WeeklyTask; subjects: SubjectRow[]; practiced: number }) {
@@ -109,7 +109,7 @@ export function WeeklySession({ task, subjects, practiced }: { task: WeeklyTask;
           </ol>
         )}
         <p className="muted small" style={{ margin: 0 }}>
-          Para cada tema: cartões da revisão curta e, em seguida, as questões que você errou nele.{practice ? ` Depois, ${task.goal_questions} questões inéditas misturando os temas desta semana com os que você já estudou, sem tempo e com dicas.` : ''} No fim, os outros erros{cards ? ' e os mnemônicos' : ''}.
+          Para cada tema: um exercício (certo ou errado ou montar o esquema) e as questões que você errou nele. Os cartões ficam no Baralho do dia.{practice ? ` Depois, ${task.goal_questions} questões inéditas misturando os temas desta semana com os que você já estudou, sem tempo e com dicas.` : ''} No fim, os outros erros{cards ? ' e os mnemônicos' : ''}.
           {queue.deferredThemes + queue.deferredErrors > 0 && ` Para caber no tempo do bloco, ${[queue.deferredThemes && plural(queue.deferredThemes, 'tema', 'temas'), queue.deferredErrors && plural(queue.deferredErrors, 'erro', 'erros')].filter(Boolean).join(' e ')} ficam para a próxima semana.`}
         </p>
       </div>
@@ -134,7 +134,7 @@ export function WeeklySession({ task, subjects, practiced }: { task: WeeklyTask;
           <div className="bar" style={{ flexBasis: '100%' }}><span style={{ width: `${((phase.i + (phase.part === 'errors' ? 0.6 : 0.1)) / n) * 100}%`, background: 'var(--lime)' }} /></div>
         </div>
         {phase.part === 'cards'
-          ? <ThemeCards key={step.theme.id} review={step.theme} next={{ label: nextLabel, onClick: goNext }} />
+          ? <ThemeCards key={step.theme.id} review={step.theme} cards={false} next={{ label: nextLabel, onClick: goNext }} />
           : (
             <>
               <QuestionsPanel key={`e-${step.theme.id}`} source={{ kind: 'list', taskId: task.id, planId: task.plan_id, questions: errs }} />
@@ -197,9 +197,18 @@ export function WeeklySession({ task, subjects, practiced }: { task: WeeklyTask;
 // errado com as pegadinhas ou montar o esquema do tema. Sem cartões ou com falha, o registro simples e a apostila.
 // Também é o passo de cada tema na sessão da tela Revisões: `anyTime` registra a revisão a qualquer hora; `noExtra` pula o
 // exercício (o tema tem questões erradas para refazer em seguida).
-export function ThemeCards({ review, next, anyTime, noExtra, onFinish }: {
-  review: TheoryReview; next: { label: string; onClick: () => void }; anyTime?: boolean; noExtra?: boolean; onFinish?: (right: number, total: number) => void;
+// `cards={false}` (revisão da semana): sem os cartões, que estão no Baralho do dia; vai direto ao exercício, e o placar dele
+// registra a revisão do tema.
+export function ThemeCards({ review, next, anyTime, noExtra, onFinish, cards = true }: {
+  review: TheoryReview; next: { label: string; onClick: () => void }; anyTime?: boolean; noExtra?: boolean; onFinish?: (right: number, total: number) => void; cards?: boolean;
 }) {
+  const qc = useQueryClient();
+  const scored = useRef(false);
+  const onScore = cards ? undefined : (right: number, total: number) => {
+    if (scored.current) return;
+    scored.current = true;
+    void answerTheoryReview(review.id, suggestVerdict(right, total)).then(() => qc.invalidateQueries({ queryKey: ['theory-reviews'] })).catch(() => { scored.current = false; });
+  };
   const [guide, setGuide] = useState<GuideRow | null>(null);
   const [error, setError] = useState('');
   const [tf, setTf] = useState<TrueFalseItem[] | undefined>(undefined);
@@ -226,10 +235,11 @@ export function ThemeCards({ review, next, anyTime, noExtra, onFinish }: {
   const title = wholeThemeTitle(review.task.title);
 
   if (!guide && !error) return <div className="glass card"><div className="spinner" /> <span className="muted small">Preparando a revisão curta…</span></div>;
-  if (extraOn && extra === 'tf') return tf ? <TrueFalseDrill items={tf} next={next} /> : <div className="glass card"><div className="spinner" /> <span className="muted small">Preparando o certo ou errado…</span></div>;
-  if (extraOn && extra === 'scheme') return <SchemeSort title={title} branches={branches} deck={deck} next={next} />;
+  const showExtra = extraOn || !cards;
+  if (showExtra && extra === 'tf') return tf ? <TrueFalseDrill items={tf} next={next} onScore={onScore} /> : <div className="glass card"><div className="spinner" /> <span className="muted small">Preparando o certo ou errado…</span></div>;
+  if (showExtra && extra === 'scheme') return <SchemeSort title={title} branches={branches} deck={deck} next={next} onScore={onScore} />;
   const after = extra ? toExtra : next;
-  if (hasCards) return <ReviewCards taskId={review.task_id} title={title} sheet={sheet!} onShowSheet={openSheet} next={after} anyTime={anyTime} onFinish={onFinish} />;
+  if (hasCards && cards) return <ReviewCards taskId={review.task_id} title={title} sheet={sheet!} onShowSheet={openSheet} next={after} anyTime={anyTime} onFinish={onFinish} />;
   return (
     <div className="grid" style={{ gap: 12 }}>
       {error && <p className="error" style={{ margin: 0 }}>{error}</p>}

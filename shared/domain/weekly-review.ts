@@ -4,9 +4,9 @@
 
 import { PRACTICE_MIN_PER_QUESTION } from './scheduler.ts';
 
-// THEME_MIN: mediana real dos cartões de um tema (~4,3 min, 2026-12-27) mais o exercício do tema. O banco usa o mesmo
-// número para dividir a fila entre as semanas (weekly_theme_capacity).
-export const THEME_MIN = 6, ERROR_MIN = 1.5;
+// THEME_MIN: o exercício do tema (os cartões estão no Baralho do dia desde 2026-12-27). O banco usa o mesmo número para
+// dividir a fila entre as semanas (weekly_theme_capacity).
+export const THEME_MIN = 3, ERROR_MIN = 1.5;
 export const ERRORS_PER_THEME = 5;
 const MIN_BUDGET = 30;
 

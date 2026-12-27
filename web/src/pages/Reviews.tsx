@@ -1,11 +1,11 @@
 import { ChevronDown, Headphones, Layers, Library, Play, RotateCcw } from 'lucide-react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { wholeThemeTitle } from '../../../shared/domain/parts.ts';
-import { missedMinutes } from '../../../shared/domain/missed-cards.ts';
+import { deckMinutes, upcomingCards } from '../../../shared/domain/deck.ts';
 import { groupReviews, memoryStrength, strengthLabel, upcomingDays } from '../../../shared/domain/theory-reviews.ts';
 import { ReviewLibrary } from '../components/ReviewLibrary.tsx';
 import { Shell } from '../components/Shell.tsx';
-import { fmtDate, SubjectIcon } from '../components/ui.tsx';
+import { SubjectIcon } from '../components/ui.tsx';
 import { useReviewToday } from '../lib/reviewToday.ts';
 import type { ReviewResult, TheoryReview } from '../lib/theoryReviews.ts';
 
@@ -38,7 +38,6 @@ export function ReviewsPage() {
   const overall = avg(rows.map(strength));
   const weeklyDays = new Set(tasks.filter((t) => t.kind === 'weekly_review' && !t.done_at).map((t) => t.date));
   const week = upcomingDays(rows, t0);
-  const nextDue = g.scheduled[0]?.due_on;
 
   // Matérias com temas, da mais fraca para a mais forte; dentro, os temas na mesma ordem.
   const bySubject = subjects.map((s, index) => {
@@ -46,37 +45,31 @@ export function ReviewsPage() {
     return { s, index, mine, score: avg(mine.map(strength)), suggested: mine.filter((x) => x.status === 'pending' && x.due_on <= t0).length };
   }).filter((x) => x.mine.length).sort((a, b) => a.score - b.score);
 
-  const hero = r.weekly ? (
+  // Baralho do dia (estilo Anki) no topo: é a revisão de todo dia. A revisão da semana, quando houver, vem logo abaixo.
+  const deck = r.deck.data;
+  const hero = (
     <div className="glass rv-hero">
       <div className="rv-hero-main">
-        <span className="badge lime">Revisão da semana</span>
-        <h2>{r.total || r.practice ? [r.themes.length && plural(r.themes.length, 'tema', 'temas'), r.nErrors && plural(r.nErrors, 'erro', 'erros'), r.nCards && plural(r.nCards, 'flashcard', 'flashcards'), r.practice && plural(r.practice, 'questão', 'questões')].filter(Boolean).join(' · ') : 'Tudo em dia nesta semana'}</h2>
-        <p className="muted">Guiada, um tema por vez: cartões, erros do tema e as questões da semana.</p>
+        <span className="badge lime">Baralho do dia</span>
+        <h2>{r.deckToday ? `${plural(r.deckToday, 'cartão', 'cartões')} · ~${deckMinutes(r.deckToday)} min` : deck?.total ? 'Baralho em dia' : 'Seu baralho começa aqui'}</h2>
+        <p className="muted">{deck?.total
+          ? 'Os cartões de todos os temas que você estudou, cada um na hora em que você está perto de esquecer. Lembre de cabeça e diga como foi: Errei, Difícil, Bom ou Fácil.'
+          : 'Quando você conclui a teoria de um tema, os cartões dele entram aqui aos poucos.'}</p>
+        {!!rows.length && <Link className="link-btn small" to="/revisoes/sessao?materia=todas">Ou revise um tema inteiro, começando pelos mais fracos</Link>}
       </div>
-      <Link className="btn rv-start" to={`/estudo/${r.weekly.id}`}><Play size={18} /> Começar{r.total || r.practice ? ` · ~${r.minutes} min` : ''}</Link>
-    </div>
-  ) : r.themes.length ? (
-    <div className="glass rv-hero">
-      <div className="rv-hero-main">
-        <span className="badge lime">Sugeridas para hoje</span>
-        <h2>{plural(r.themes.length, 'tema', 'temas')} · cerca de {Math.max(1, r.themes.length * 6)} min</h2>
-        <div className="rv-chips">
-          {r.themes.map((x) => <span key={x.id} className="rv-chip"><i style={{ background: strengthColor(strength(x)) }} />{wholeThemeTitle(x.task.title)}</span>)}
-        </div>
-        <p className="faint small">Em cada tema: cartões e as questões que você errou nele. Quer outro tema? Escolha abaixo, por matéria.</p>
-      </div>
-      <Link className="btn rv-start" to="/revisoes/sessao"><Play size={18} /> Começar</Link>
-    </div>
-  ) : (
-    <div className="glass rv-hero">
-      <div className="rv-hero-main">
-        <span className="badge lime">Em dia</span>
-        <h2>Nenhuma sugestão para hoje</h2>
-        <p className="muted">{rows.length ? `Revise quando quiser: comece pelos temas mais fracos ou escolha um abaixo.${nextDue ? ` Próxima sugestão: ${fmtDate(nextDue)}.` : ''}` : 'Concluir uma sessão de teoria coloca o tema aqui.'}</p>
-      </div>
-      {!!rows.length && <Link className="btn rv-start" to="/revisoes/sessao?materia=todas"><Play size={18} /> Revisar os mais fracos</Link>}
+      {!!r.deckToday && <Link className="btn rv-start" to="/revisoes/baralho"><Play size={18} /> Começar</Link>}
     </div>
   );
+  const weeklyHero = r.weekly && (
+    <div className="glass card material-row">
+      <div style={{ flex: 1, minWidth: 200 }}>
+        <strong>Revisão da semana</strong>
+        <div className="muted small">{[r.themes.length && plural(r.themes.length, 'tema', 'temas'), r.nErrors && plural(r.nErrors, 'erro', 'erros'), r.practice && plural(r.practice, 'questão', 'questões')].filter(Boolean).join(' · ') || 'Tudo em dia nesta semana'} · exercício e erros de cada tema, depois as questões da semana</div>
+      </div>
+      <Link className="btn" to={`/estudo/${r.weekly.id}`}><Play size={16} /> Começar{r.total || r.practice ? ` · ~${r.minutes} min` : ''}</Link>
+    </div>
+  );
+  const cardDays = upcomingCards(deck?.ahead ?? [], t0);
 
   const shortcuts = [
     { to: '/questoes?aba=flashcards', icon: Layers, color: 'var(--violet)', title: 'Flashcards das questões', n: r.cards, unit: ['mnemônico para rever', 'mnemônicos para rever'] },
@@ -90,10 +83,10 @@ export function ReviewsPage() {
       </div>
       <div className="stats" style={{ marginTop: 14 }}>
         <div className="stat"><strong style={{ color: 'var(--cyan)' }}>{rows.length}</strong><span>temas</span></div>
-        <div className="stat"><strong style={{ color: 'var(--lime)' }}>{rows.reduce((a, x) => a + x.reviews, 0)}</strong><span>revisões feitas</span></div>
+        <div className="stat"><strong style={{ color: 'var(--lime)' }}>{deck?.total ?? 0}</strong><span>cartões no baralho</span></div>
         <div className="stat"><strong style={{ color: 'var(--violet)' }}>{rows.filter((x) => x.stage >= 4 || x.status === 'done').length}</strong><span>consolidados</span></div>
       </div>
-      <p className="faint small">Revise qualquer tema quando quiser: toda revisão conta. As sugestões seguem 1, 7 e 30 dias e depois 2, 4 e 8 meses, até a prova; o resultado sai do quanto você lembrou nos cartões. A força sobe quando você lembra e cai quando esquece ou passa muito tempo sem rever.</p>
+      <p className="faint small">O baralho segue o algoritmo do Anki (FSRS): cada cartão volta quando você está perto de esquecer, nunca depois da véspera da prova, em até ~10 min por dia. Revise um tema inteiro quando quiser: toda revisão conta. A força sobe quando você lembra e cai quando esquece ou passa muito tempo sem rever.</p>
     </section>
   );
 
@@ -105,22 +98,14 @@ export function ReviewsPage() {
       </div>
       {tab === 'acervo' ? <ReviewLibrary planId={r.active.data.plan.id} subjects={subjects} /> : <>
       {hero}
-      {r.missed > 0 && (
-        <div className="glass card material-row">
-          <div style={{ flex: 1, minWidth: 200 }}>
-            <strong>Cartões que errei</strong>
-            <div className="muted small">{plural(r.missed, 'cartão', 'cartões')} de vários temas · ~{missedMinutes(r.missed)} min · voltam até você lembrar</div>
-          </div>
-          <Link className="btn" to="/revisoes/erradas"><Play size={16} /> Revisar</Link>
-        </div>
-      )}
+      {weeklyHero}
 
-      <div className="rv-week" aria-label="Sugestões dos próximos 7 dias">
-        {week.map((d) => (
+      <div className="rv-week" aria-label="Cartões dos próximos 7 dias">
+        {week.map((d, k) => ({ ...d, count: cardDays[k] ?? 0 })).map((d) => (
           <div key={d.day} className={'rv-day' + (weeklyDays.has(d.day) ? ' weekly' : '')} title={weeklyDays.has(d.day) ? 'Revisão da semana' : undefined}>
             <span className="faint small">{new Date(`${d.day}T12:00:00`).toLocaleDateString('pt-BR', { weekday: 'short' }).replace('.', '')}</span>
             <strong>{d.count || '·'}</strong>
-            <span className="faint small">{weeklyDays.has(d.day) ? 'semana' : d.count === 1 ? 'tema' : d.count ? 'temas' : shortDate(d.day)}</span>
+            <span className="faint small">{weeklyDays.has(d.day) ? 'semana' : d.count === 1 ? 'cartão' : d.count ? 'cartões' : shortDate(d.day)}</span>
           </div>
         ))}
       </div>

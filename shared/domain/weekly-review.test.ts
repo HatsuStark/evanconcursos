@@ -19,16 +19,17 @@ describe('buildWeeklyQueue', () => {
     expect(q.steps.map((s) => s.theme.id)).toEqual(['c', 'b', 'a']);
     expect(q.steps.map((s) => s.errors)).toEqual([['q3'], [], ['q1']]);
     expect(q.loose).toEqual(['q2']);
-    expect([q.deferredThemes, q.deferredErrors, q.minutes]).toEqual([0, 0, 23]);
+    expect([q.deferredThemes, q.deferredErrors, q.minutes]).toEqual([0, 0, 14]);
   });
   it('corta pelo tempo: o que não cabe fica para a próxima semana', () => {
     const themes = Array.from({ length: 10 }, (_, i) => theme(`t${i}`, `2026-11-1${i}`));
     const errors = Array.from({ length: 10 }, (_, i) => err(`e${i}`));
     const q = buildWeeklyQueue(themes, errors, 30, T);
-    expect(q.steps).toHaveLength(5);
-    expect(q.steps[0]!.theme.id).toBe('t0');
-    expect(q.loose).toEqual([]);
-    expect([q.deferredThemes, q.deferredErrors]).toEqual([5, 10]);
+    const more = buildWeeklyQueue([...themes, ...themes.map((t) => ({ ...t, id: `${t.id}b` }))], errors, 30, T);
+    expect(more.steps).toHaveLength(10);
+    expect(more.steps[0]!.theme.id).toBe('t0');
+    expect(more.loose).toEqual([]);
+    expect([more.deferredThemes, more.deferredErrors]).toEqual([10, 10]);
     expect(q.minutes).toBeLessThanOrEqual(30);
   });
   it('sempre entra pelo menos um tema, mesmo maior que o tempo; até 5 erros por tema, o resto fecha a sessão', () => {
@@ -38,9 +39,9 @@ describe('buildWeeklyQueue', () => {
     expect(q.loose).toEqual(['e5', 'e6', 'e7']);
   });
   it('tema que ficou para depois solta os erros dele para o fechamento', () => {
-    const themes = [...Array.from({ length: 7 }, (_, i) => theme(`t${i}`, `2026-11-1${i}`)), theme('t7', T)];
-    const q = buildWeeklyQueue(themes, [err('x', 't7')], 32, T);
-    expect(q.steps.some((s) => s.theme.id === 't7')).toBe(false);
+    const themes = [...Array.from({ length: 10 }, (_, i) => theme(`t${i}`, `2026-11-0${i}`)), theme('t7x', T)];
+    const q = buildWeeklyQueue(themes, [err('x', 't7x')], 32, T);
+    expect(q.steps.some((s) => s.theme.id === 't7x')).toBe(false);
     expect(q.loose).toEqual(['x']);
   });
 });

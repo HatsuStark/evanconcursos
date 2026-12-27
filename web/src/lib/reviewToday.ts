@@ -3,7 +3,9 @@
 import { PRACTICE_MIN_PER_QUESTION } from '../../../shared/domain/scheduler.ts';
 import { dailyReviews, weeklyState } from '../../../shared/domain/theory-reviews.ts';
 import { buildWeeklyQueue, THEME_MIN, weeklyReviewBudget } from '../../../shared/domain/weekly-review.ts';
-import { useMissedDeck } from './missedCards.ts';
+import { useEffect } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { syncDeck, useDeckCount } from './deck.ts';
 import { today, useActivePlan } from './plans.ts';
 import { useDueCounts } from './practice.ts';
 import { useTheoryReviews } from './theoryReviews.ts';
@@ -19,8 +21,13 @@ export function useReviewToday() {
   const planId = active.data?.plan.id;
   const reviews = useTheoryReviews(planId);
   const due = useDueCounts(planId);
-  // Cartões que errei vencidos hoje (baralho curto, todo dia, fora da conta de temas e do tempo da semanal).
-  const missed = useMissedDeck(planId).data?.length ?? 0;
+  // Baralho do dia (cartões, estilo Anki): quantos para hoje; e a entrada dos cartões dos temas estudados, em segundo plano.
+  const qc = useQueryClient();
+  const deck = useDeckCount(planId);
+  const deckToday = deck.data?.today ?? 0;
+  useEffect(() => {
+    if (planId && reviews.data) void syncDeck(planId, reviews.data.map((r) => r.task_id), () => void qc.invalidateQueries({ queryKey: ['deck', planId] }));
+  }, [planId, reviews.data, qc]);
   const t0 = today();
   const weekly = weeklyState(active.data?.tasks ?? [], t0);
   const daily = dailyReviews(reviews.data ?? [], t0, weekly);
@@ -40,6 +47,6 @@ export function useReviewToday() {
   const minutes = Math.max(1, Math.round(themes.length * MIN_THEME + nErrors * MIN_ERROR + nCards * MIN_CARD + practice * PRACTICE_MIN_PER_QUESTION));
   return {
     active, reviews, today: t0, ...daily, themes, deferred, weekly: weekly.open, nextWeekly: weekly.next?.date ?? null,
-    errors, cards, nErrors, nCards, practice, total, minutes, missed,
+    errors, cards, nErrors, nCards, practice, total, minutes, deck, deckToday,
   };
 }

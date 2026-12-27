@@ -24,7 +24,7 @@ export function Shell({ title, subtitle, actions, rail, focus, children }: {
 }) {
   // Revisões: uma bolinha discreta quando há revisão sugerida para hoje (ou a revisão da semana aberta).
   const review = useReviewToday();
-  const suggested = review.total > 0 || !!review.weekly || review.missed > 0;
+  const suggested = review.total > 0 || !!review.weekly || review.deckToday > 0;
   return (
     <div className={'app' + (rail ? '' : ' no-rail') + (focus ? ' focus' : '')}>
       <nav className="sidebar" aria-label="Navegação principal">

@@ -1,13 +1,15 @@
 import { CheckCircle2, ChevronRight, XCircle } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { TrueFalseItem } from '../../../shared/ai/true-false.ts';
 import type { SchemeBranch, SchemeCard } from '../../../shared/domain/weekly-review.ts';
 import { MindMap } from './MindMap.tsx';
 
-// Exercícios da revisão da semana depois dos cartões do tema, só por toque. `next`: o passo seguinte da sessão.
+// Exercícios do tema na revisão da semana, só por toque. `next`: o passo seguinte da sessão. `onScore`: acertos e total,
+// ao terminar (registra a revisão do tema).
 type Next = { label: string; onClick: () => void };
 
-function Done({ right, total, label, next, children }: { right: number; total: number; label: string; next: Next; children?: React.ReactNode }) {
+function Done({ right, total, label, next, children, onScore }: { right: number; total: number; label: string; next: Next; children?: React.ReactNode; onScore?: (right: number, total: number) => void }) {
+  useEffect(() => { onScore?.(right, total); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <div className="glass card grid" style={{ gap: 12 }}>
       <span className="rc-tag rc-cue" style={{ justifySelf: 'start' }}>{label}</span>
@@ -19,11 +21,11 @@ function Done({ right, total, label, next, children }: { right: number; total: n
 }
 
 // Certo ou errado: uma assertiva por vez; tocar mostra se acertou e o porquê.
-export function TrueFalseDrill({ items, next }: { items: TrueFalseItem[]; next: Next }) {
+export function TrueFalseDrill({ items, next, onScore }: { items: TrueFalseItem[]; next: Next; onScore?: (right: number, total: number) => void }) {
   const [i, setI] = useState(0);
   const [chosen, setChosen] = useState<boolean | null>(null);
   const [right, setRight] = useState(0);
-  if (i >= items.length) return <Done right={right} total={items.length} label="Certo ou errado" next={next} />;
+  if (i >= items.length) return <Done right={right} total={items.length} label="Certo ou errado" next={next} onScore={onScore} />;
   const it = items[i]!, answered = chosen !== null, ok = chosen === it.certo;
   const pick = (v: boolean) => { if (answered) return; setChosen(v); if (v === it.certo) setRight(right + 1); };
   return (
@@ -54,12 +56,12 @@ export function TrueFalseDrill({ items, next }: { items: TrueFalseItem[]; next: 
 
 // Monte o esquema: cada item do mapa mental vai para o ramo certo. No fim, o mapa inteiro para rever.
 // `branches`: já limpos por schemeBranches (os índices do baralho apontam para eles).
-export function SchemeSort({ title, branches, deck, next }: { title: string; branches: SchemeBranch[]; deck: SchemeCard[]; next: Next }) {
+export function SchemeSort({ title, branches, deck, next, onScore }: { title: string; branches: SchemeBranch[]; deck: SchemeCard[]; next: Next; onScore?: (right: number, total: number) => void }) {
   const [i, setI] = useState(0);
   const [chosen, setChosen] = useState<number | null>(null);
   const [right, setRight] = useState(0);
   const names = branches.map((b) => b.topico);
-  if (i >= deck.length) return <Done right={right} total={deck.length} label="Esquema montado" next={next}><MindMap title={title} branches={branches} /></Done>;
+  if (i >= deck.length) return <Done right={right} total={deck.length} label="Esquema montado" next={next} onScore={onScore}><MindMap title={title} branches={branches} /></Done>;
   const c = deck[i]!, answered = chosen !== null;
   const pick = (j: number) => { if (answered) return; setChosen(j); if (j === c.branch) setRight(right + 1); };
   return (
