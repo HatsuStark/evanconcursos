@@ -29,7 +29,11 @@ export async function cacheQuestions(admin: SupabaseClient, items: QuestQuestion
   const rows = items.filter((q) => q.gabarito).map((q) => ({
     qid: q.id, materia: q.classificacao?.materia ?? '', assunto: q.classificacao?.assunto ?? '', payload: publicQuestion(q), gabarito: String(q.gabarito),
   }));
-  if (rows.length) await admin.from('qbank_questions').upsert(rows, { onConflict: 'qid', ignoreDuplicates: true });
+  if (!rows.length) return new Set<string>();
+  await admin.from('qbank_questions').upsert(rows, { onConflict: 'qid', ignoreDuplicates: true });
+  // Cópias de questão já no banco (mesma prova para vários cargos): o banco as marca ao gravar (dup_of) e elas não saem.
+  const { data } = await admin.from('qbank_questions').select('qid').in('qid', rows.map((r) => r.qid)).not('dup_of', 'is', null);
+  return new Set((data ?? []).map((d) => d.qid as string));
 }
 
 // Mensagem ao estudante quando a busca falha: a cota do banco de questões acabar não se resolve tentando de novo.
@@ -48,7 +52,8 @@ export async function fromCache(admin: SupabaseClient, f: CacheFilter, want: num
   // Duas etapas: primeiro só o id e o que ordena (leve: 300 questões inteiras eram ~1 MB e ~1 s por consulta), depois o
   // conteúdo só das escolhidas.
   const query = (own: boolean) => {
-    let q = admin.from('qbank_questions').select('qid, banca:payload->prova->>banca, ano:payload->prova->>ano, orgao:payload->prova->>orgao, carreiras:payload->carreiras').eq('materia', f.materia);
+    // Sem as cópias (dup_of): a mesma questão com outro id, de outro cargo da mesma prova.
+    let q = admin.from('qbank_questions').select('qid, banca:payload->prova->>banca, ano:payload->prova->>ano, orgao:payload->prova->>orgao, carreiras:payload->carreiras').eq('materia', f.materia).is('dup_of', null);
     if (f.assunto) q = q.eq('assunto', f.assunto);
     else if (f.assuntos?.length) q = q.in('assunto', f.assuntos); // vários assuntos: qualquer um deles (OU)
     if (f.banca) q = q.eq('payload->prova->>banca', f.banca);
@@ -114,8 +119,8 @@ export async function takeNewest(admin: SupabaseClient, quest: QuestClient, owne
   for (let round = 0; round < 4 && out.length < want && position > 0; round++) {
     const { page, perPage } = newestPage(position, want - out.length);
     const items = await quest.questoesPage(params, page, perPage);
-    await cacheQuestions(admin, items);
-    out.push(...[...items].reverse().filter((q) => q.gabarito && isNew(q) && !out.some((o) => o.id === q.id) && !lacksText(publicQuestion(q)) && !lacksMark(publicQuestion(q))));
+    const copies = await cacheQuestions(admin, items);
+    out.push(...[...items].reverse().filter((q) => q.gabarito && isNew(q) && !copies.has(q.id) && !out.some((o) => o.id === q.id) && !lacksText(publicQuestion(q)) && !lacksMark(publicQuestion(q))));
     position -= perPage;
   }
   await admin.from('qbank_cursors').upsert({ owner_id: ownerId, scope, filter_key: filterKey, after_id: String(position), exhausted: position <= 0, updated_at: new Date().toISOString() });

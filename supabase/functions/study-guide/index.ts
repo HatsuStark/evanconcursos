@@ -95,7 +95,7 @@ async function boardEvidence(admin: Admin, ownerId: string, ctx: GuideContext): 
     }
     // Atualidades envelhece rápido, e sem banca identificada não há o que observar.
     if (!sm.banca || !filter.materia || !filter.assuntos.length || /atualidade/i.test(filter.materia)) return [];
-    const { data: cached } = await admin.from('qbank_questions').select('payload').in('materia', [...new Set(filter.assuntos.map((a) => materiaOf(filter, a)!))]).in('assunto', filter.assuntos).limit(300);
+    const { data: cached } = await admin.from('qbank_questions').select('payload').in('materia', [...new Set(filter.assuntos.map((a) => materiaOf(filter, a)!))]).in('assunto', filter.assuntos).is('dup_of', null).limit(300);
     const found = (cached ?? []).map((c) => c.payload as PublicQuestion).filter((q) => normalizeText(q.prova?.banca ?? '') === normalizeText(sm.banca));
     const perAssunto = Math.ceil(BOARD_SAMPLE_MAX / filter.assuntos.length);
     for (const assunto of filter.assuntos) {

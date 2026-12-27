@@ -533,7 +533,7 @@ Deno.serve(async (req) => {
         const okIds = (ok ?? []).map((r) => r.qid as string).filter((id) => !id.startsWith('ia-'));
         let { data: ex } = okIds.length ? await admin.from('qbank_questions').select('payload, gabarito').in('qid', okIds).limit(10) : { data: [] };
         if (!ex?.length && filter.materia && filter.assuntos.length) {
-          ({ data: ex } = await admin.from('qbank_questions').select('payload, gabarito').eq('materia', filter.materia).in('assunto', filter.assuntos).not('qid', 'like', 'ia-%').limit(40));
+          ({ data: ex } = await admin.from('qbank_questions').select('payload, gabarito').eq('materia', filter.materia).in('assunto', filter.assuntos).not('qid', 'like', 'ia-%').is('dup_of', null).limit(40));
         }
         const sameBanca = (r: { payload: unknown }) => style !== 'geral' && bancaStyle(String((r.payload as PublicQuestion).prova?.banca ?? '')) === style ? 0 : 1;
         ex = [...(ex ?? [])].sort((a, b) => sameBanca(a) - sameBanca(b)).slice(0, GENERATED_EXAMPLES);
