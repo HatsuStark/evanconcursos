@@ -39,6 +39,25 @@ describe('banco próprio', () => {
     expect(r.dropped).toEqual(['own-1']);
   });
 
+  it('tira o texto-base que vazou para questões de outra matéria ou fora da faixa declarada', () => {
+    const lang = (materia: string) => ({ materia, assunto: 'x', dificuldade: 3, desatualizada: false });
+    const e = exam([
+      q({ numero: 9, enunciado: 'Según el texto, el hecho de no cuidar…', texto_associado: 'ST3', classificacao: lang('Língua Espanhola') }),
+      q({ numero: 10, enunciado: 'El fragmento “Sin embargo” se podría…', texto_associado: 'ST3', classificacao: lang('Língua Espanhola') }),
+      q({ numero: 11, enunciado: 'Um usuário, ao editar um documento no Google Docs…', texto_associado: 'ST3', classificacao: lang('Informática') }),
+      q({ numero: 21, enunciado: 'Conforme dispõe o texto constitucional, assinale…', texto_associado: 'ST3', classificacao: lang('Direito Constitucional') }),
+      q({ numero: 27, enunciado: 'Com base no texto, leia as afirmativas', texto_associado: 'T2', classificacao: lang('Atualidades e Conhecimentos Gerais') }),
+      q({ numero: 28, enunciado: 'O autor afirma', texto_associado: 'T2', classificacao: lang('Língua Portuguesa') }),
+      q({ numero: 29, enunciado: 'Assinale a alternativa correta.', texto_associado: 'T2', classificacao: lang('Direito Administrativo') }),
+    ]);
+    e.textos = {
+      ST3: 'Lea el siguiente texto para responder a las preguntas **09** y **10**.\n\n5 formas de entrenar si andas con poco tiempo',
+      T2: 'Campanha de vacinação começa na segunda-feira em todos os postos de saúde da cidade.',
+    };
+    const byNum = Object.fromEntries(ownRows(e, (n) => `own-${n}`).rows.map((r) => [r.qid, r.payload.textos.length]));
+    expect(byNum).toEqual({ 'own-9': 1, 'own-10': 1, 'own-11': 0, 'own-21': 0, 'own-27': 1, 'own-28': 1, 'own-29': 0 });
+  });
+
   it('gera linha no formato público, com banca e carreiras da classificação', () => {
     const { rows } = ownRows(exam([q({ texto_associado: 'T1' })]), (n) => `own-${n}`);
     expect(rows).toHaveLength(1);

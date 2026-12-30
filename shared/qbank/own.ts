@@ -158,6 +158,36 @@ export const lacksMark = (p: { enunciado: string; alternativas?: { texto: string
   return alts.some((a) => ALT_REFERS.test(a.texto ?? '') && !hasMark(a.texto ?? ''));
 };
 
+// Texto-base que vazou para questões que não são dele. O transcritor sem IA (textos "ST…") deixa o texto sem faixa
+// reconhecida valendo até o próximo texto, e o último da prova ia até a questão final: o texto de Espanhol das questões
+// 9 e 10 aparecia em Direito, Informática e Estatística. Sai quando (1) o texto declara a faixa ("para responder às
+// questões 09 e 10", "preguntas", "questions") e a questão está fora; ou (2) a questão é de outra matéria que a dona do
+// texto (leitura, se alguma questão de língua o usa; senão a matéria da primeira) e o enunciado não fala de texto.
+const LANGUAGE = /l[íi]ngua|portuguesa|interpreta|literatura|reda[cç][aã]o|ingl[eê]s|espanhol|estrangeira/i;
+const RANGE = /\b(?:quest|pregunta|question|ite)\S{0,4}\s*(?:de\s+|from\s+)?(\d{1,3})\s*(?:a|e|y|and|to|até|à|-|–)\s*(\d{1,3})\b/i;
+const MENTIONS_TEXT = /\btextos?\b(?!\s+(constitucional|legal|normativo|da\s+(lei|constituição|norma)|do\s+(código|estatuto|decreto|regimento)))|\btrechos?\b|\bfragmentos?\b|\btext\b|\bpassage\b|\bexcerpt\b|\bseg[uú]n el\b|\baccording to the\b/i;
+export function textOwners(exam: OwnExam) {
+  const owner = new Map<string, string>();
+  for (const q of [...exam.questoes].sort((a, b) => a.numero - b.numero)) {
+    const m = q.classificacao?.materia;
+    if (!m || q.anulada) continue;
+    for (const k of (q.texto_associado ?? '').split(/[,;\s]+/).filter(Boolean)) {
+      if (LANGUAGE.test(m)) owner.set(k, 'leitura');
+      else if (!owner.has(k)) owner.set(k, m);
+    }
+  }
+  return owner;
+}
+export const textFits = (text: string, owner: string | undefined, q: { numero: number; enunciado: string; materia: string }) => {
+  const r = RANGE.exec(text.slice(0, 300).replace(/\*/g, ''));
+  if (r) {
+    const de = Number(r[1]), ate = Number(r[2]);
+    if (de <= ate && ate - de < 30 && (q.numero < de || q.numero > ate)) return false;
+  }
+  const group = LANGUAGE.test(q.materia) ? 'leitura' : q.materia;
+  return !owner || owner === group || MENTIONS_TEXT.test(q.enunciado);
+};
+
 // `dropped`: ids das descartadas por falta de texto ou de destaque, para o importador tirar do banco as que entraram antes da regra.
 export function ownRows(exam: OwnExam, qidOf: (numero: number) => string): { rows: OwnRow[]; skipped: Record<string, number>; dropped: string[] } {
   const skipped: Record<string, number> = {};
@@ -165,6 +195,7 @@ export function ownRows(exam: OwnExam, qidOf: (numero: number) => string): { row
   const skip = (why: string) => { skipped[why] = (skipped[why] ?? 0) + 1; };
   const banca = exam.classificacao?.banca || exam.prova.banca;
   const rows: OwnRow[] = [];
+  const owners = textOwners(exam);
   for (const q of exam.questoes) {
     const c = q.classificacao;
     const letras = q.alternativas.map((a) => a.letra.toUpperCase());
@@ -176,7 +207,9 @@ export function ownRows(exam: OwnExam, qidOf: (numero: number) => string): { row
     if (c.desatualizada) { skip('desatualizada'); continue; }
     if (ce ? !['C', 'E'].includes(gabarito) : !letras.includes(gabarito)) { skip('gabarito'); continue; }
     const qid = qidOf(q.numero);
-    const textos = (q.texto_associado ?? '').split(/[,;\s]+/).filter(Boolean).map((k) => exam.textos?.[k]).filter((t): t is string => !!t).map(ownHtml);
+    const textos = (q.texto_associado ?? '').split(/[,;\s]+/).filter(Boolean)
+      .filter((k) => exam.textos?.[k] && textFits(exam.textos[k], owners.get(k), { numero: q.numero, enunciado: q.enunciado, materia: c.materia }))
+      .map((k) => ownHtml(exam.textos![k]));
     if (!textos.some((t) => !onlyCredit(t)) && citesMissingText(q.enunciado, c.materia)) { skip('sem texto'); dropped.push(qid); continue; }
     const row: OwnRow = {
       qid, materia: c.materia, assunto: c.assunto ?? '', gabarito,

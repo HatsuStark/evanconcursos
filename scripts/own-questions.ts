@@ -147,7 +147,10 @@ for (let i = 0; i < rows.length; i += BATCH) {
     select qid, materia, assunto, payload, gabarito from jsonb_to_recordset($1::jsonb) as x(qid text, materia text, assunto text, payload jsonb, gabarito text)
     on conflict (qid) do update set materia = excluded.materia, assunto = excluded.assunto, payload = excluded.payload, gabarito = excluded.gabarito,
       explanation = case when qbank_questions.gabarito = excluded.gabarito then qbank_questions.explanation end,
-      explanation_model = case when qbank_questions.gabarito = excluded.gabarito then qbank_questions.explanation_model end`,
+      explanation_model = case when qbank_questions.gabarito = excluded.gabarito then qbank_questions.explanation_model end
+    -- Só a que mudou: regravar as 100 mil iguais deixa a tabela inchada de versões mortas (o banco tem teto de 0,5 GB).
+    where (qbank_questions.materia, qbank_questions.assunto, qbank_questions.payload, qbank_questions.gabarito)
+      is distinct from (excluded.materia, excluded.assunto, excluded.payload, excluded.gabarito)`,
     [JSON.stringify(chunk)]);
   process.stdout.write(`\r${Math.min(i + BATCH, rows.length)}/${rows.length}`);
 }
