@@ -97,23 +97,26 @@ for (const r of rows) {
   const w = winner.get(k);
   if (!w || (!noBanco.has(w.qid) && noBanco.has(r.qid))) winner.set(k, r);
 }
-const repeated = rows.filter((r) => winner.get(keyOf.get(r)!) !== r).map((r) => r.qid);
-const repeatedPairs = rows.filter((r) => winner.get(keyOf.get(r)!) !== r).map((r) => [r.qid, winner.get(keyOf.get(r)!)!.qid] as const);
+const repeatedRows = rows.filter((r) => winner.get(keyOf.get(r)!) !== r);
+// Para limpar, só as que estão no banco: mandar as 40 mil que nunca entraram fazia o update das tentativas varrer a tabela
+// por par e estourar o tempo do comando.
+const repeatedPairs = repeatedRows.filter((r) => noBanco.has(r.qid)).map((r) => [r.qid, winner.get(keyOf.get(r)!)!.qid] as const);
+const repeatedInDb = repeatedPairs.map(([from]) => from);
 const unique = rows.filter((r) => winner.get(keyOf.get(r)!) === r);
 rows.length = 0; rows.push(...unique);
-if (repeated.length) skipped['repetida'] = repeated.length;
+if (repeatedRows.length) skipped['repetida'] = repeatedRows.length;
 for (const r of rows) materias[r.materia] = (materias[r.materia] ?? 0) + 1;
 console.log(`${exams} provas, ${total} questões: ${rows.length} aproveitadas; fora: ${JSON.stringify(skipped)}`);
 console.log('Por matéria:', Object.entries(materias).sort((a, b) => b[1] - a[1]).slice(0, 15).map(([m, n]) => `${m} ${n}`).join(' · '));
 // Com --limpar-repetidas, mostra quanto do que o estudante fez está nas repetidas que sairiam.
-if (CLEAN && repeated.length) {
+if (CLEAN && repeatedInDb.length) {
   try {
     const db = await connect();
     const used = await Promise.all(['question_attempts', 'error_book', 'question_notes', 'question_comments', 'simulado_answers'].map(async (t) => {
-      const { rows: [c] } = await db.query(`select count(*)::int n from public.${t} where qid = any($1::text[])`, [repeated]);
+      const { rows: [c] } = await db.query(`select count(*)::int n from public.${t} where qid = any($1::text[])`, [repeatedInDb]);
       return `${t} ${c.n}`;
     }));
-    console.log(`Atividade nas ${repeated.length} repetidas: ${used.join(' · ')}`);
+    console.log(`Atividade nas ${repeatedInDb.length} repetidas: ${used.join(' · ')}`);
     await db.end();
   } catch (e) { console.log(`(sem contagem de atividade: ${(e as Error).message})`); }
 }
@@ -125,7 +128,7 @@ if (dropped.length) {
   const r = await db.query(`delete from public.qbank_questions where qid = any($1::text[])`, [dropped]);
   if (r.rowCount) console.log(`${r.rowCount} questões sem texto-base removidas do banco.`);
 }
-if (CLEAN && repeated.length) {
+if (CLEAN && repeatedInDb.length) {
   // Tentativas e caderno de erros da repetida passam para a que fica (no caderno, se o estudante já tem a que fica, vale ela).
   const pairs = repeatedPairs;
   if (pairs.length) {
@@ -136,7 +139,7 @@ if (CLEAN && repeated.length) {
       and not exists (select 1 from public.error_book o where o.owner_id = t.owner_id and o.plan_id is not distinct from t.plan_id and o.qid = m."to")`, [map]);
     if (a.rowCount || e.rowCount) console.log(`Movidas para a questão que fica: ${a.rowCount} tentativas, ${e.rowCount} do caderno de erros.`);
   }
-  const r = await db.query(`delete from public.qbank_questions where qid = any($1::text[])`, [repeated]);
+  const r = await db.query(`delete from public.qbank_questions where qid = any($1::text[])`, [repeatedInDb]);
   console.log(`${r.rowCount} repetidas removidas do banco.`);
 }
 const BATCH = 500;
